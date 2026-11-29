@@ -123,6 +123,43 @@ HttpOnly cookie(`circle_rt`、`circle_did`,`SameSite=Strict`、不带 `Domain`)�
 跨可用区副本、备份和 TLS 的托管 Redis，并配置 `REDIS_REQUIRED=true`；应用侧的内存限流
 只是在 Redis 故障期间保持基础防护，不等价于跨实例一致性或 Redis 高可用。
 
+### 数据库参数与慢查询观测(开通期做一次)
+
+官方镜像起出来的 PostgreSQL 是出厂默认值:`shared_buffers` 128MB、`random_page_cost`
+按机械盘算、不记慢查询、没有 `pg_stat_statements`。核心栈起来之后跑一次
+[`deploy/postgres-tuning.sql`](deploy/postgres-tuning.sql)(每个参数的理由写在文件里,可重复执行):
+
+```bash
+docker compose -f docker-compose.prod.yml exec -T postgres \
+  psql -U circle -d circle -v ON_ERROR_STOP=1 < deploy/postgres-tuning.sql
+```
+
+参数写进数据卷里的 `postgresql.auto.conf`,重建容器不会丢,叠加了备份 overlay 的栈也
+通用。输出末尾 `pending_restart = t` 的两项(`shared_buffers`、
+`shared_preload_libraries`)要等数据库重启才生效 —— 首次开通时紧接着重启一次;已经有
+流量的主机挑一个低峰做:数据库不可用几秒,这期间在途的请求会失败,后端连接池里的
+旧连接各自要失败一次才重连(叠加了备份 overlay 就带上那份 `-f`):
+
+```bash
+docker compose -f docker-compose.prod.yml restart postgres
+```
+
+之后:
+
+- **慢查询**:超过 500ms 的语句、超过 1 秒的锁等待在 `docker compose logs postgres` 里
+  (搜 `duration:` / `still waiting for`),接了日志栈的话在 Loki 里。
+- **哪类语句最费库**:
+
+  ```bash
+  docker compose -f docker-compose.prod.yml exec -T postgres psql -U circle -d postgres -c \
+    "SELECT calls, round(total_exec_time) AS total_ms, round(mean_exec_time::numeric, 2) AS mean_ms,
+            rows, left(query, 120) AS query
+       FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 20"
+  ```
+
+- 把库迁到独立机器、或调大 postgres 的 `mem_limit` 时,按文件头的比例改
+  `shared_buffers` / `effective_cache_size` 再跑一遍。
+
 ## 5. 验证
 
 ```bash
