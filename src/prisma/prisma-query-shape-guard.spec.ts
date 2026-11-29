@@ -76,7 +76,51 @@ function distinctWithTake(source: string): number[] {
   return hits;
 }
 
+/**
+ * `chatMessage.aggregate` 的同一层里没有 `take:` 的位置。Prisma 把 aggregate 编译成
+ * `SELECT MAX(..) FROM (SELECT .. WHERE .. OFFSET 0) sub`:子查询没有 LIMIT 时,
+ * Postgres 用不上「沿索引取一条」的 min/max 捷径,会把整个会话的消息读完。
+ */
+function unboundedMessageAggregates(source: string): number[] {
+  const hits: number[] = [];
+  for (const match of source.matchAll(/chatMessage\s*\.aggregate\(\s*\{/g)) {
+    const open = match.index + match[0].length - 1;
+    const close = closingBrace(source, open);
+    if (close < 0) continue;
+    let level = '';
+    for (let i = open + 1; i < close; i += 1) {
+      if (source[i] === '{') {
+        i = closingBrace(source, i);
+        continue;
+      }
+      level += source[i];
+    }
+    if (!/\btake\s*:/.test(level)) {
+      hits.push(source.slice(0, match.index).split('\n').length);
+    }
+  }
+  return hits;
+}
+
 describe('Prisma query shape guard', () => {
+  it('never aggregates ChatMessage without a take (Prisma scans the whole conversation)', () => {
+    const offenders = sourceFiles(SRC).flatMap((file) =>
+      unboundedMessageAggregates(readFileSync(file, 'utf8')).map(
+        (line) => `${relative(process.cwd(), file)}:${line}`,
+      ),
+    );
+
+    expect(offenders).toEqual([]);
+  });
+
+  it('detects an unbounded ChatMessage aggregate', () => {
+    const bad = `tx.chatMessage.aggregate({ where: { conversationID }, _max: { height: true } })`;
+    const good = `tx.chatMessage.aggregate({ where: { conversationID }, orderBy: { height: 'desc' }, take: 1, _max: { height: true } })`;
+
+    expect(unboundedMessageAggregates(bad)).toEqual([1]);
+    expect(unboundedMessageAggregates(good)).toEqual([]);
+  });
+
   it('never combines distinct with take (Prisma drops the LIMIT)', () => {
     const offenders = sourceFiles(SRC).flatMap((file) =>
       distinctWithTake(readFileSync(file, 'utf8')).map(
