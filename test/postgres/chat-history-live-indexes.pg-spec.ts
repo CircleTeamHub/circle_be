@@ -94,7 +94,6 @@ describePostgres('chat history live indexes (PostgreSQL)', () => {
         "burnDurationSec" integer, "burnExpiresAt" timestamp(3)
       );
       CREATE UNIQUE INDEX "ChatMessage_conversationID_height_key" ON "ChatMessage"("conversationID", height);
-      CREATE INDEX "ChatMessage_conversationID_createdAt_idx" ON "ChatMessage"("conversationID", "createdAt");
       CREATE INDEX "ChatMessage_live_conversation_createdAt_idx" ON "ChatMessage"("conversationID", "createdAt") WHERE deleted = false;
       CREATE INDEX "ChatMessage_burn_expiry_active_idx" ON "ChatMessage"("conversationID", "burnExpiresAt")
         WHERE deleted = false AND "burnExpiresAt" IS NOT NULL;

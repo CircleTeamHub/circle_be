@@ -2794,12 +2794,12 @@ model ChatConversation {
   // burnDurationSec IS NOT NULL 的轮转扫描使用 migration 中的 partial index；
   // Prisma schema 无法表达 WHERE 条件。
 
-  // 会话列表按成员置顶后再按末条消息时间排序；该索引减少关联排序前的
-  // ChatConversation 扫描范围。ChatMember 的 active/pinned partial index 在
-  // migration 中定义，因为 Prisma schema 无法表达 NULLS LAST / WHERE 条件。
-  @@index([lastMessageAt(sort: Desc), id(sort: Desc)])
-  // id / circleID 的 trigram 索引已删(20261025000300/0400):会话行每条消息都会被非 HOT
-  // 更新,每个索引都要写新条目,而 UUID 子串搜索用不上它们。
+  // 不要给 lastMessageAt(或 nextHeight / nextRevision / updatedAt)建索引:每发一条消息
+  // 都会改这几列,被索引的列一变,这次更新就不再是 HOT,会话表的每个索引都要多写一条、
+  // 旧行版本只能等 autovacuum。(lastMessageAt, id) 索引因此已删(20261129000000);会话
+  // 列表从 ChatMember(userID) 出发关联再排序,本来就用不上它。ChatMember 的
+  // active/pinned partial index 在 migration 中定义(Prisma 表达不了 WHERE 条件)。
+  // id / circleID 的 trigram 索引同理已删(20261025000300/0400)。
   @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "ChatConversation_name_trgm_idx")
 }
 
@@ -2944,16 +2944,13 @@ model ChatMessage {
 
   @@unique([conversationID, height])
   @@unique([conversationID, senderID, clientMessageId])
-  // 按日期查聊天记录（chat-history 模块 Phase 2 将从 OpenIM 迁到此索引）。
-  @@index([conversationID, createdAt])
+  // 按时间读消息（按日期查聊天记录、搜索的键集翻页）走 migration 里的部分索引
+  // ChatMessage_live_conversation_createdAt_idx (WHERE deleted = false)；不带谓词的
+  // (conversationID, createdAt) 已删(20261129000400)。
   // deleted = false 的阅后即焚扫描使用 migration 中的 partial index；
   // Prisma schema 无法表达 WHERE 条件。
-  /// 旧重连追平（GET /chat/messages/mutations）按变更时刻扫的三条索引。接口已被
-  /// 增量同步取代，但蓝绿发布的回滚目标（旧二进制）还在用它们：按 expand/contract
-  /// 留到下一个版本再删。
-  @@index([conversationID, revokedAt])
-  @@index([conversationID, editedAt])
-  @@index([conversationID, deletedAt])
+  // (conversationID, revokedAt / editedAt / deletedAt) 三条索引已删(20261129000100–0300):
+  // 只服务已下线的 GET /chat/messages/mutations。这张表每多一条索引,每条消息就多写一份。
   /// 增量同步（GET /chat/conversations/:id/sync）按序号区间扫。
   @@index([conversationID, revision])
   // 只在迁移里、Prisma 表达不了的对象(别当漂移清掉):部分索引 *_audit_irregular_media_idx

@@ -46,7 +46,6 @@ describePostgres('chat media retention (PostgreSQL)', () => {
         "burnDurationSec" integer, "burnExpiresAt" timestamp(3),
         "createdAt" timestamp(3) NOT NULL
       );
-      CREATE INDEX "ChatMessage_conversationID_createdAt_idx" ON "ChatMessage" ("conversationID", "createdAt");
       CREATE TYPE "CollectionType" AS ENUM ('CHAT', 'VIDEO', 'VOICE', 'MESSAGE', 'NOTE');
       CREATE TABLE "UserCollection" (
         id text PRIMARY KEY, type "CollectionType" NOT NULL, "sourceID" text, payload jsonb

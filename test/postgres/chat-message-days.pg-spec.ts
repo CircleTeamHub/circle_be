@@ -63,7 +63,6 @@ describePostgres('message days calendar (PostgreSQL)', () => {
         "burnExpiresAt" timestamp(3)
       );
       CREATE UNIQUE INDEX "ChatMessage_conversationID_height_key" ON "ChatMessage"("conversationID", height);
-      CREATE INDEX "ChatMessage_conversationID_createdAt_idx" ON "ChatMessage"("conversationID", "createdAt");
       CREATE INDEX "ChatMessage_live_conversation_createdAt_idx" ON "ChatMessage"("conversationID", "createdAt")
         WHERE deleted = false;
     `);

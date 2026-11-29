@@ -1,0 +1,16 @@
+-- 删掉 ChatConversation_lastMessageAt_id_idx。
+--
+-- 它是 20261005090400 给「会话列表按末条消息时间排序」建的,但那条查询从 ChatMember
+-- (userID)出发关联会话再排序,首个排序键是 ChatMember.pinned:规划器从不沿这条索引
+-- 走。本地 10 万会话 / 一个用户 2000 个会话,有没有它执行计划逐行相同;测试服 28 天里
+-- 它只被扫过 18 次。
+--
+-- 代价却落在最热的写路径上:每发一条消息都要改会话行的 lastMessageAt,而它在索引里,
+-- 这次更新就不可能是 HOT —— 会话表剩下的每个索引都要多写一条新条目,旧行版本只能等
+-- autovacuum 回收。测试服会话表 1219 行占了 20MB(正常约 1MB)就是这么来的。
+-- 删掉之后发送路径上对会话行的两次更新(取号触发器 + 推进计数)全部是 HOT:本地实测
+-- 每条消息的 WAL 记录数 28 → 19,推进计数那条语句 0.028ms → 0.009ms。
+--
+-- 一份迁移只放这一条:Prisma 只在文件里全是 CREATE INDEX CONCURRENTLY 时才逐条放到
+-- 事务外执行,混进 DROP 或多条 DROP 就整份进事务,部署报 25001。
+DROP INDEX CONCURRENTLY IF EXISTS "ChatConversation_lastMessageAt_id_idx";
