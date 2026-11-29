@@ -351,8 +351,11 @@ export class GroupAdmissionService {
    * its admission as a later rejoin and drops the room broadcast.
    */
   private async seat(tx: Tx, g: Group, actor: string, users: string[]) {
+    // orderBy + take:沿 (conversationID, height) 倒着取一条,否则 Prisma 会把整个会话读一遍。
     const top = await tx.chatMessage.aggregate({
       where: { conversationID: g.id },
+      orderBy: { height: 'desc' },
+      take: 1,
       _max: { height: true },
     });
     const clearedBeforeHeight = Math.max(
@@ -589,8 +592,11 @@ export class GroupAdmissionService {
           message: '群聊人数已达上限',
           errorCode: 'CHAT_GROUP_FULL',
         });
+      // orderBy + take:沿 (conversationID, height) 倒着取一条,否则 Prisma 会把整个会话读一遍。
       const top = await tx.chatMessage.aggregate({
         where: { conversationID: g.id },
+        orderBy: { height: 'desc' },
+        take: 1,
         _max: { height: true },
       });
       await tx.chatMember.upsert({

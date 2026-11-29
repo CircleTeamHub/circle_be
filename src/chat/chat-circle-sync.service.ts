@@ -776,8 +776,13 @@ export class ChatCircleSyncService {
       // 落 0 的话,新入群成员一进来就背着整个群的历史未读数(老群可能是几万),
       // 红点永远清不掉;重新入群的人同理 —— 离座期间的消息本就与他无关。
       // height 只增不减,所以直接取当前最大值即可,不必逐人比大小。
+      // orderBy + take 不能省:Prisma 把 aggregate 编译成对子查询求 MAX,不带它们时子查询
+      // 没有 LIMIT,等于把整个会话的消息读一遍(30 万条的群实测 400ms);带上就是沿
+      // (conversationID, height) 倒着取一条。
       const top = await tx.chatMessage.aggregate({
         where: { conversationID: conversation.id },
+        orderBy: { height: 'desc' },
+        take: 1,
         _max: { height: true },
       });
       const watermark = top._max.height ?? 0;

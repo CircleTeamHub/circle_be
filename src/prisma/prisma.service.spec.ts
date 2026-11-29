@@ -157,6 +157,10 @@ describe('PrismaService', () => {
       max: 10,
       connectionTimeoutMillis: 10_000,
       statement_timeout: 15_000,
+      // pg 默认空闲 10 秒就断开:测试服 28 天建了 97.9 万次连接(约 2.5 秒一次)。
+      idleTimeoutMillis: 300_000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 30_000,
     });
     // 适配器拿到的必须是同一个池实例,不是另一份配置 —— 否则会凭空多出
     // 第二个连接池,而指标读的是没人用的那个。

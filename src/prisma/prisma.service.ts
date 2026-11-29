@@ -38,6 +38,21 @@ const DEFAULT_POOL_ACQUIRE_TIMEOUT_MS = 10_000;
  */
 const DEFAULT_STATEMENT_TIMEOUT_MS = 15_000;
 
+/**
+ * 空闲连接留多久再断。pg 默认 10 秒:流量稍有间歇池就缩回去,下一个请求重新建连
+ * (TCP + SCRAM 握手 + 新后端进程从冷缓存起步)。测试服 28 天里因此建了 97.9 万次
+ * 连接,约 2.5 秒一次。库和应用同机时一次只要几毫秒;分机并加 TLS 后是几十毫秒,
+ * 而且落在用户请求上。连接预算本来就按「实例数 × 池上限」算(见
+ * docs/multi-instance-backend.md 第 4 节),留着不放不改变预算。
+ */
+const POOL_IDLE_TIMEOUT_MS = 300_000;
+/**
+ * TCP 保活:应用和库不在同一台机器时,中间的防火墙 / NAT 会悄悄丢掉长时间没有数据的
+ * 连接,下一条查询要等到 TCP 超时才知道连接早就没了。30 秒发一次探测,空闲连接既不会
+ * 被丢,对端消失也能及时发现。
+ */
+const POOL_KEEP_ALIVE_INITIAL_DELAY_MS = 30_000;
+
 /** The pg pool knobs we expose — named to match pg's `PoolConfig` fields. */
 export interface DatabasePoolConfig {
   max: number;
@@ -113,7 +128,13 @@ export class PrismaService
     // Prisma 自带的 $metrics 在 Prisma 7 已被移除（previewFeatures = ["metrics"]
     // 会直接报 P1012），所以这是拿到池遥测的唯一途径。
     const pool = connectionString
-      ? new Pool({ connectionString, ...poolConfig })
+      ? new Pool({
+          connectionString,
+          ...poolConfig,
+          idleTimeoutMillis: POOL_IDLE_TIMEOUT_MS,
+          keepAlive: true,
+          keepAliveInitialDelayMillis: POOL_KEEP_ALIVE_INITIAL_DELAY_MS,
+        })
       : null;
 
     super(

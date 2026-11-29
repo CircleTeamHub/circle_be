@@ -84,19 +84,29 @@ describe('chat revision stream migrations', () => {
     );
   });
 
-  it('keeps the legacy mutation-channel indexes for the rollback binary', () => {
-    const schema = readFileSync(
-      resolve(process.cwd(), 'prisma/schema.prisma'),
-      'utf8',
-    );
-    for (const column of ['revokedAt', 'editedAt', 'deletedAt']) {
-      expect(schema).toContain(`@@index([conversationID, ${column}])`);
-    }
+  it('drops the legacy mutation-channel indexes only in a later release', () => {
+    // 换通道的那一版(202609160*)不能顺手删:蓝绿回滚目标还在按变更时刻扫。
     const revisionStreamMigrations = readdirSync(migrationsDir).filter((name) =>
       name.startsWith('202609160'),
     );
     for (const name of revisionStreamMigrations) {
       expect(withoutComments(read(name))).not.toMatch(/DROP INDEX/i);
+    }
+    // GET /chat/messages/mutations 在 v0.1.0 之前就删了,所有带 tag 的版本都不再用
+    // 这三条索引;20261129 的三份迁移各删一条,schema 同步去掉。
+    const schema = readFileSync(
+      resolve(process.cwd(), 'prisma/schema.prisma'),
+      'utf8',
+    );
+    for (const [column, migration] of [
+      ['revokedAt', '20261129000100_drop_chat_message_revoked_at_index'],
+      ['editedAt', '20261129000200_drop_chat_message_edited_at_index'],
+      ['deletedAt', '20261129000300_drop_chat_message_deleted_at_index'],
+    ]) {
+      expect(schema).not.toContain(`@@index([conversationID, ${column}])`);
+      expect(withoutComments(read(migration)).trim()).toBe(
+        `DROP INDEX CONCURRENTLY IF EXISTS "ChatMessage_conversationID_${column}_idx";`,
+      );
     }
   });
 

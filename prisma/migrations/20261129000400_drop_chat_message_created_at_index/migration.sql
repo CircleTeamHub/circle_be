@@ -1,0 +1,11 @@
+-- 删掉 ChatMessage_conversationID_createdAt_idx(不带谓词的那条)。
+--
+-- 按时间读消息的查询(按日期查聊天记录、单字搜索、全局搜索的键集翻页)全都带着
+-- deleted = false,走的是 20261005090000 建的部分索引
+-- ChatMessage_live_conversation_createdAt_idx —— 同样的两列,只收活消息。这条全量索引
+-- 是自研聊天第一版留下的,测试服 28 天只被扫过 2 次,体积却和主时间线索引一样大
+-- (本地 200 万条消息时 255MB,占消息表索引总量的 14%),每条消息都要多写一份。
+--
+-- 一份迁移只放这一条:Prisma 只在文件里全是 CREATE INDEX CONCURRENTLY 时才逐条放到
+-- 事务外执行,混进 DROP 或多条 DROP 就整份进事务,部署报 25001。
+DROP INDEX CONCURRENTLY IF EXISTS "ChatMessage_conversationID_createdAt_idx";
