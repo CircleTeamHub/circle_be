@@ -39,6 +39,9 @@ ALTER SYSTEM SET wal_compression = 'lz4';
 -- 超过 500ms 的语句连同耗时进容器日志(经 Alloy 到 Loki);应用侧 statement_timeout
 -- 是 15 秒,中间这一段原来完全看不见。
 ALTER SYSTEM SET log_min_duration_statement = '500ms';
+-- 慢查询日志只记语句,不记绑定参数:Prisma 走扩展协议,默认(-1)会把参数原文
+-- 一起写进日志,也就是消息正文、搜索关键词、用户 id。
+ALTER SYSTEM SET log_parameter_max_length = 0;
 -- 等锁超过 deadlock_timeout(1 秒)记一条,带上是谁挡着。
 ALTER SYSTEM SET log_lock_waits = on;
 -- 排序 / 哈希溢出到磁盘超过 10MB 的语句:work_mem 不够或缺索引的信号。
@@ -73,7 +76,8 @@ SELECT name, setting, unit, pending_restart
 FROM pg_settings
 WHERE name IN (
   'shared_buffers', 'effective_cache_size', 'random_page_cost', 'effective_io_concurrency',
-  'jit', 'wal_compression', 'log_min_duration_statement', 'log_lock_waits', 'log_temp_files',
+  'jit', 'wal_compression', 'log_min_duration_statement', 'log_parameter_max_length',
+  'log_lock_waits', 'log_temp_files',
   'track_io_timing', 'shared_preload_libraries', 'tcp_keepalives_idle',
   'tcp_keepalives_interval', 'tcp_keepalives_count', 'idle_in_transaction_session_timeout'
 )

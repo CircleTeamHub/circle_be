@@ -147,7 +147,8 @@ docker compose -f docker-compose.prod.yml restart postgres
 之后:
 
 - **慢查询**:超过 500ms 的语句、超过 1 秒的锁等待在 `docker compose logs postgres` 里
-  (搜 `duration:` / `still waiting for`),接了日志栈的话在 Loki 里。
+  (搜 `duration:` / `still waiting for`),接了日志栈的话在 Loki 里。只记语句文本,
+  不记绑定参数(`log_parameter_max_length = 0`),消息正文和搜索词不会进日志;别改回去。
 - **哪类语句最费库**:
 
   ```bash
