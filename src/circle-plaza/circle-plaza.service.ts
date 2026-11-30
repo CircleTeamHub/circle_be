@@ -1660,14 +1660,20 @@ export class CirclePlazaService {
         })),
       });
 
-      // 名额用完（3 人，或报名的人都点过了）才收口：之后这条已结束的动态离开「报名管理」、
-      // 红点不再算它、recognitionOpen 变 false。没用完之前作者还能回来接着点。
-      const signupCount = await tx.circlePostSignup.count({
-        where: { postID: postId },
-      });
+      // 名额用完才收口：点满 3 人，或者再没有能点的人（报名者都点过了，或剩下的已退圈 /
+      // 与作者有拉黑关系，点了也会被拒）。收口后这条已结束的动态离开「报名管理」、红点不再
+      // 算它、recognitionOpen 变 false；没用完之前作者还能回来接着点。
       if (
-        recognizedTotal >=
-        Math.min(MAX_COLLABORATION_RECOGNITIONS_PER_POST, signupCount)
+        recognizedTotal >= MAX_COLLABORATION_RECOGNITIONS_PER_POST ||
+        !(await this.hasRecognizableSignerLeft(tx, {
+          postId,
+          authorId,
+          postCircleIds,
+          excludedIds: [
+            ...existing.map((row) => row.recipientID),
+            ...uniqueRecipientIds,
+          ],
+        }))
       ) {
         await tx.circlePost.update({
           where: { id: postId },
@@ -1749,6 +1755,49 @@ export class CirclePlazaService {
     }
 
     return result;
+  }
+
+  /** 这条动态上还有没有能被认可的报名者：没点过、仍是圈内 ACTIVE 成员、与作者无拉黑关系。 */
+  private async hasRecognizableSignerLeft(
+    tx: Prisma.TransactionClient,
+    params: {
+      postId: string;
+      authorId: string;
+      postCircleIds: string[];
+      excludedIds: string[];
+    },
+  ): Promise<boolean> {
+    const { postId, authorId, postCircleIds, excludedIds } = params;
+    const pending = await tx.circlePostSignup.findMany({
+      where: {
+        postID: postId,
+        userID: { notIn: [...excludedIds, authorId] },
+      },
+      select: { userID: true },
+    });
+    if (pending.length === 0) return false;
+    const pendingIds = pending.map((row) => row.userID);
+    const members = await tx.circleMember.findMany({
+      where: {
+        circleID: { in: postCircleIds },
+        status: 'ACTIVE',
+        userID: { in: pendingIds },
+      },
+      select: { userID: true },
+    });
+    const blocks = await tx.block.findMany({
+      where: {
+        OR: [
+          { blockerID: authorId, blockedID: { in: pendingIds } },
+          { blockerID: { in: pendingIds }, blockedID: authorId },
+        ],
+      },
+      select: { blockerID: true, blockedID: true },
+    });
+    const blocked = new Set(
+      blocks.flatMap((row) => [row.blockerID, row.blockedID]),
+    );
+    return members.some((row) => !blocked.has(row.userID));
   }
 
   /**

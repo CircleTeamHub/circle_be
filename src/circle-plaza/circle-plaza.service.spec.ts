@@ -2343,16 +2343,15 @@ describe('CirclePlazaService', () => {
         circleID: 'circle-1',
         circleLinks: [{ circleID: 'circle-1' }],
       });
-      prisma.circlePostSignup.findMany.mockResolvedValue([
-        { userID: 'user-2' },
-        { userID: 'user-3' },
-      ]);
+      prisma.circlePostSignup.findMany
+        .mockResolvedValueOnce([{ userID: 'user-2' }, { userID: 'user-3' }])
+        // 收口检查：除了刚点的两人，没有别的报名者了。
+        .mockResolvedValueOnce([]);
       prisma.circleMember.findMany.mockResolvedValue([
         { userID: 'user-2' },
         { userID: 'user-3' },
       ]);
       prisma.block.findFirst.mockResolvedValue(null);
-      prisma.circlePostSignup.count.mockResolvedValue(2);
       prisma.collaborationRecognition.createMany.mockResolvedValue({
         count: 2,
       });
@@ -2551,21 +2550,33 @@ describe('CirclePlazaService', () => {
     });
 
     describe('one like at a time from the signup list', () => {
-      const eligible = (ids: string[]) => {
+      // 拒绝类用例走不到收口检查，排队的 Once 值不能漏给后面的用例。
+      afterEach(() => {
+        prisma.circlePostSignup.findMany.mockReset();
+        prisma.circleMember.findMany.mockReset();
+        prisma.block.findMany.mockReset();
+      });
+
+      // pending：收口检查时还没点过的报名者；pendingMembers：其中仍是 ACTIVE 成员的。
+      const eligible = (
+        ids: string[],
+        pending: string[] = ['user-9'],
+        pendingMembers: string[] = pending,
+      ) => {
         prisma.circlePost.findFirst.mockResolvedValue({
           id: 'post-1',
           authorID: 'author-1',
           circleID: 'circle-1',
           collaborationRecognizedAt: null,
         });
-        prisma.circlePostSignup.findMany.mockResolvedValue(
-          ids.map((userID) => ({ userID })),
-        );
-        prisma.circleMember.findMany.mockResolvedValue(
-          ids.map((userID) => ({ userID })),
-        );
+        prisma.circlePostSignup.findMany
+          .mockResolvedValueOnce(ids.map((userID) => ({ userID })))
+          .mockResolvedValueOnce(pending.map((userID) => ({ userID })));
+        prisma.circleMember.findMany
+          .mockResolvedValueOnce(ids.map((userID) => ({ userID })))
+          .mockResolvedValueOnce(pendingMembers.map((userID) => ({ userID })));
         prisma.block.findFirst.mockResolvedValue(null);
-        prisma.circlePostSignup.count.mockResolvedValue(5);
+        prisma.block.findMany.mockResolvedValue([]);
         prisma.collaborationRecognition.createMany.mockResolvedValue({
           count: ids.length,
         });
@@ -2609,6 +2620,40 @@ describe('CirclePlazaService', () => {
           where: { id: 'post-1' },
           data: { collaborationRecognizedAt: expect.any(Date) },
         });
+      });
+
+      it('closes the post when nobody left can still be liked', async () => {
+        // 还剩一个报名者没点，但他已经退圈：点了也会被拒，不能让这条动态永远挂着。
+        eligible(['user-3'], ['user-9'], []);
+        prisma.collaborationRecognition.findMany.mockResolvedValue([]);
+
+        await service.recognizePostCollaborators('author-1', 'post-1', [
+          'user-3',
+        ]);
+        expect(prisma.circlePostSignup.findMany).toHaveBeenLastCalledWith({
+          where: {
+            postID: 'post-1',
+            userID: { notIn: ['user-3', 'author-1'] },
+          },
+          select: { userID: true },
+        });
+        expect(prisma.circlePost.update).toHaveBeenCalledWith({
+          where: { id: 'post-1' },
+          data: { collaborationRecognizedAt: expect.any(Date) },
+        });
+      });
+
+      it('closes the post when the only one left is blocked with the author', async () => {
+        eligible(['user-3'], ['user-9']);
+        prisma.block.findMany.mockResolvedValue([
+          { blockerID: 'user-9', blockedID: 'author-1' },
+        ]);
+        prisma.collaborationRecognition.findMany.mockResolvedValue([]);
+
+        await service.recognizePostCollaborators('author-1', 'post-1', [
+          'user-3',
+        ]);
+        expect(prisma.circlePost.update).toHaveBeenCalled();
       });
 
       it('rejects liking the same person twice', async () => {
