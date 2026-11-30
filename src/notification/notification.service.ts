@@ -1415,8 +1415,9 @@ export class NotificationService {
 
   /**
    * "XX 认可了你的活动协作" —— 活动结束后作者提交合作认可时，通知每位被认可者。
-   * fromUser 为作者、fromCirclePost 为对应动态；点击直达作者主页。认可是一次性
-   * 事件（collaborationRecognizedAt 保证不可重复提交），故无需去重窗口。
+   * fromUser 为作者、fromCirclePost 为对应动态；点击直达作者主页。同一条动态上每人
+   * 只会被认可一次（CollaborationRecognition 的 (circlePostID, recipientID) 唯一键），
+   * 故无需去重窗口。
    */
   async createCollaborationRecognitionNotification(params: {
     toUserId: string;
