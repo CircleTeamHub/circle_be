@@ -264,23 +264,14 @@ describe('ChatService standalone group conversations', () => {
     },
   );
 
-  it('seats picks directly up to 30 members, then only opted-in friends, and invites the rest', async () => {
-    // Owner + 29 picks fill the 30 consent-free seats; f29 and f31 must accept,
-    // f30 opted into direct joining so it is seated past the limit.
+  it('seats every picked friend directly when creating a group, however many there are', async () => {
+    // 11.16 测试清单:好友建群超过 30 人也直接入群,「好友拉我进群直接加入」开关取消,
+    // 对方关着这个开关也一样直接进。
     const memberIds = Array.from({ length: 32 }, (_, index) => `f${index}`);
-    const direct = [...memberIds.slice(0, 29), 'f30'];
     prisma.friend.findMany.mockResolvedValue(friendRows('owner-1', memberIds));
     prisma.userPrivacySetting.findMany.mockResolvedValue([
-      {
-        userID: 'f30',
-        groupInvitePermission: 'FRIENDS_ONLY',
-        allowFriendGroupDirectJoin: true,
-      },
-      {
-        userID: 'f31',
-        groupInvitePermission: 'EVERYONE',
-        allowFriendGroupDirectJoin: false,
-      },
+      { userID: 'f30', groupInvitePermission: 'FRIENDS_ONLY' },
+      { userID: 'f31', groupInvitePermission: 'EVERYONE' },
     ]);
     prisma.user.count.mockResolvedValue(memberIds.length);
     prisma.chatConversation.create.mockResolvedValue({ id: 'conv-1' });
@@ -294,33 +285,22 @@ describe('ChatService standalone group conversations', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           members: {
-            create: ['owner-1', ...direct].map((userID) => ({ userID })),
+            create: ['owner-1', ...memberIds].map((userID) => ({ userID })),
           },
         }),
       }),
     );
     expect(prisma.groupAdmission.createManyAndReturn).toHaveBeenCalledWith({
-      data: memberIds.map((applicantID) =>
-        direct.includes(applicantID)
-          ? {
-              conversationID: 'conv-1',
-              applicantID,
-              inviterID: 'owner-1',
-              kind: 'INVITE',
-              status: 'JOINED',
-              acceptedAt: expect.any(Date),
-              decidedByID: 'owner-1',
-              expiresAt: expect.any(Date),
-            }
-          : {
-              conversationID: 'conv-1',
-              applicantID,
-              inviterID: 'owner-1',
-              kind: 'INVITE',
-              status: 'INVITED',
-              expiresAt: expect.any(Date),
-            },
-      ),
+      data: memberIds.map((applicantID) => ({
+        conversationID: 'conv-1',
+        applicantID,
+        inviterID: 'owner-1',
+        kind: 'INVITE',
+        status: 'JOINED',
+        acceptedAt: expect.any(Date),
+        decidedByID: 'owner-1',
+        expiresAt: expect.any(Date),
+      })),
       select: { id: true, applicantID: true, status: true },
     });
     expect(prisma.groupAdmissionDelivery.createMany).toHaveBeenCalledWith({
@@ -328,13 +308,13 @@ describe('ChatService standalone group conversations', () => {
         admissionID: `admission-${recipientID}`,
         recipientID,
         actorID: 'owner-1',
-        event: direct.includes(recipientID) ? 'JOINED' : 'INVITED',
+        event: 'JOINED',
       })),
     });
     expect(groupEvents.recordInTx).toHaveBeenCalledWith(prisma, 'conv-1', {
       kind: 'member-joined',
       actorId: 'owner-1',
-      targetIds: direct,
+      targetIds: memberIds,
       payload: { via: 'invite' },
     });
   });

@@ -141,7 +141,7 @@ describe('TempChatService', () => {
       prisma.tempChat.create.mockResolvedValue({
         id: 'tc-1',
         groupId: 'g-1',
-        title: '临时聊天',
+        title: '坐席聊天',
         maxMembers: 50,
         expiresAt: future,
       });
@@ -205,7 +205,7 @@ describe('TempChatService', () => {
         return Promise.resolve({
           id: `tc-${createdAt.length}`,
           groupId: `g-${createdAt.length}`,
-          title: '临时聊天',
+          title: '坐席聊天',
           maxMembers: 50,
           expiresAt: new Date(Date.now() + 60 * 60 * 1000),
         });

@@ -47,6 +47,8 @@ export type NoteSummaryProjectionRow = {
   contactItems: unknown;
   groupItems: unknown;
   hasLocation: boolean;
+  /** 位置名称 + 地址(空格分隔、去首尾空白);都没有时为 null。 */
+  locationLabel: string | null;
   coverId: string | null;
   coverType: NoteMediaType | null;
   coverUrl: string | null;
@@ -103,6 +105,16 @@ export function noteSummaryProjectionQuery(
              ),
              false
            ) AS "hasLocation",
+           CASE WHEN jsonb_typeof(s."location") = 'object'
+                THEN NULLIF(
+                  concat_ws(
+                    ' ',
+                    NULLIF(btrim(COALESCE(s."location" ->> 'title', '')), ''),
+                    NULLIF(btrim(COALESCE(s."location" ->> 'address', '')), '')
+                  ),
+                  ''
+                )
+           END AS "locationLabel",
            COALESCE(chosen."id", fallback."id") AS "coverId",
            COALESCE(chosen."type", fallback."type") AS "coverType",
            COALESCE(chosen."url", fallback."url") AS "coverUrl",

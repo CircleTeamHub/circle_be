@@ -177,6 +177,12 @@ describe('NoteService', () => {
           !String(sections.location.title ?? '').trim() &&
           !String(sections.location.address ?? '').trim()
         ),
+      locationLabel: isPlainObject(sections.location)
+        ? [sections.location.title, sections.location.address]
+            .map((part) => (typeof part === 'string' ? part.trim() : ''))
+            .filter(Boolean)
+            .join(' ') || null
+        : null,
       coverId: cover?.id ?? null,
       coverType: cover?.type ?? null,
       coverUrl: cover?.url ?? null,
@@ -1496,6 +1502,39 @@ describe('NoteService', () => {
       expect(result.cardPreview).toEqual({ contacts: [], groups: [] });
       expect(result.contactCount).toBe(0);
       expect(result.groupCardCount).toBe(0);
+    });
+
+    // 11.16 测试清单:「我的笔记」要能按地址搜 —— 摘要带位置文字,只给主人。
+    const withLocation = (ownerID: string) => {
+      const note = noteWithCards(ownerID);
+      return {
+        ...note,
+        sections: {
+          ...note.sections,
+          location: {
+            latitude: 31.2,
+            longitude: 121.4,
+            title: ' 静安店 ',
+            address: '上海市静安区南京西路 1 号',
+          },
+        },
+      };
+    };
+
+    it('gives the owner the location title and address for searching', async () => {
+      prisma.note.findMany.mockResolvedValueOnce([withLocation('user-1')]);
+
+      const [item] = (await service.listNotes('user-1', {})).items;
+
+      expect(item.locationLabel).toBe('静安店 上海市静安区南京西路 1 号');
+    });
+
+    it('never exposes the location label to a non-owner viewer', async () => {
+      prisma.note.findFirst.mockResolvedValueOnce(withLocation('user-1'));
+
+      const result = await service.getNote('user-2', 'note-cards');
+
+      expect(result.locationLabel).toBeNull();
     });
   });
 
@@ -7084,6 +7123,42 @@ describe('NoteService', () => {
         },
       ]);
       expect(result.failedCount).toBe(0);
+    });
+
+    it('copies only the requested media types', async () => {
+      // 聊天里笔记卡片的「视频」按钮:同一分区的图片不复制,否则复制出来没人发就成孤儿。
+      prisma.note.findFirst.mockResolvedValueOnce(
+        noteRow({
+          imageCount: 1,
+          videoCount: 1,
+          mediaCount: 2,
+          media: [
+            mediaRow(),
+            mediaRow({
+              id: 'media-2',
+              type: 'VIDEO',
+              objectKey: 'notes/owner-1/b.mp4',
+              url: 'https://cdn.example.com/circle/notes/owner-1/b.mp4',
+              mimeType: 'video/mp4',
+              durationMs: 3000,
+              sortOrder: 1,
+            }),
+          ],
+        }),
+      );
+
+      const result = await service.copyNoteMediaForChat(
+        'owner-1',
+        'note-1',
+        ['media'],
+        ['VIDEO'],
+      );
+
+      expect(uploadService.copyObjectToKey).toHaveBeenCalledTimes(1);
+      expect(uploadService.copyObjectToKey.mock.calls[0][0]).toBe(
+        'notes/owner-1/b.mp4',
+      );
+      expect(result.items.map((item) => item.type)).toEqual(['VIDEO']);
     });
 
     it('persists a cleanup reservation before copying each note import object', async () => {
