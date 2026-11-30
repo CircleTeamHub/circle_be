@@ -49,7 +49,7 @@ export class TempChatController {
   @Post()
   @UseGuards(JwtGuard, AppAudienceGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: '创建临时聊天（发起人）' })
+  @ApiOperation({ summary: '创建坐席聊天（发起人）' })
   create(@Req() req: any, @Body() dto: CreateTempChatDto) {
     return this.service.create(req.user.userId, dto);
   }
@@ -57,7 +57,7 @@ export class TempChatController {
   @Get('mine')
   @UseGuards(JwtGuard, AppAudienceGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: '发起人的临时聊天列表' })
+  @ApiOperation({ summary: '发起人的坐席聊天列表' })
   listMine(@Req() req: any) {
     return this.service.listMine(req.user.userId);
   }
@@ -196,7 +196,7 @@ export class TempChatController {
   @ApiBearerAuth()
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: '发起人删除临时聊天',
+    summary: '发起人删除坐席聊天',
     description:
       '进行中的房间先结束(访客移出、链接失效)再删除;已删除的再删照样 204。',
   })

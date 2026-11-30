@@ -20,9 +20,10 @@ export const GROUP_EVENTS_PAGE_DEFAULT = 50;
 export const GROUP_EVENTS_PAGE_MAX = 100;
 
 /**
- * Standalone groups seat invited friends directly, with no consent step, as
- * long as the group (owner included) stays within this many members.
- * Invitees past the limit fall back to accepting the invitation first.
+ * Inviting into an existing standalone group seats friends directly, with no
+ * consent step, as long as the group (owner included) stays within this many
+ * members. Invitees past the limit fall back to accepting the invitation first.
+ * Creating a group seats every picked friend directly, whatever the size.
  */
 export const GROUP_DIRECT_JOIN_MAX_MEMBERS = 30;
 

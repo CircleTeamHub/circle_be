@@ -931,6 +931,12 @@ export class NoteSummaryDto {
   @ApiProperty() contactCount: number;
   @ApiProperty() groupCardCount: number;
   @ApiProperty() hasLocation: boolean;
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      '位置名称 + 地址(供主人按地址搜索);仅笔记主人可见,他人恒为 null',
+  })
+  locationLabel?: string | null;
   @ApiProperty({
     type: NoteCardPreviewDto,
     description:
@@ -1260,6 +1266,18 @@ export class CopyNoteChatMediaDto {
   @ArrayMaxSize(NOTE_CHAT_MEDIA_SECTION.length)
   @IsIn(NOTE_CHAT_MEDIA_SECTION, { each: true })
   sections: NoteChatMediaSection[];
+
+  /**
+   * 只复制这些类型(缺省=全部)。聊天里笔记卡片的「视频」按钮只发视频,
+   * 「图片/视频」分区里的图片不该被一起复制 —— 复制了不发就成了没有消息引用的孤儿对象。
+   */
+  @ApiPropertyOptional({ enum: ['IMAGE', 'VIDEO'], isArray: true })
+  @IsOptional()
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(2)
+  @IsIn(['IMAGE', 'VIDEO'], { each: true })
+  mediaTypes?: Array<'IMAGE' | 'VIDEO'>;
 }
 
 export class NoteChatMediaItemDto {

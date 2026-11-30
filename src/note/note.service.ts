@@ -398,6 +398,8 @@ type NoteSummaryFacts = {
   contactItems: Array<Record<string, unknown>> | null;
   groupItems: Array<Record<string, unknown>> | null;
   hasLocation: boolean;
+  /** 位置名称 + 地址;只回给笔记主人(见 buildSummaryDto)。 */
+  locationLabel: string | null;
   /** thumbUrl 是未签名的小图地址，已确认与封面同属主；没有小图时为 null。 */
   cover: {
     id: string;
@@ -650,6 +652,17 @@ function isSendableNoteLocation(
     !location.title?.trim() &&
     !location.address?.trim()
   );
+}
+
+/** 位置的名称 + 地址拼成一段,供「我的笔记」本地搜索按地址搜;没有就是 null。 */
+function noteLocationLabel(location: unknown): string | null {
+  if (typeof location !== 'object' || location === null) return null;
+  const { title, address } = location as { title?: unknown; address?: unknown };
+  const label = [title, address]
+    .map((part) => (typeof part === 'string' ? part.trim() : ''))
+    .filter(Boolean)
+    .join(' ');
+  return label || null;
 }
 
 @Injectable()
@@ -3029,6 +3042,7 @@ export class NoteService implements NoteCardProjector {
       contactItems: sections.contacts?.items ?? null,
       groupItems: sections.groups?.items ?? null,
       hasLocation: availability.hasLocation,
+      locationLabel: noteLocationLabel(sections.location),
       cover: coverMedia
         ? {
             id: coverMedia.id,
@@ -3111,6 +3125,8 @@ export class NoteService implements NoteCardProjector {
       contactCount: contactItems.length,
       groupCardCount: groupItems.length,
       hasLocation: facts.hasLocation,
+      // 位置文字只给主人做本地搜索;他人看位置走详情,摘要里不额外外发。
+      locationLabel: isOwner ? facts.locationLabel : null,
       cardPreview: {
         contacts: this.toCardPeers(contactItems),
         groups: this.toCardPeers(groupItems, true),
@@ -3462,6 +3478,7 @@ export class NoteService implements NoteCardProjector {
           ? groups.items.filter((item: unknown) => this.isRecord(item))
           : null,
         hasLocation: row.hasLocation,
+        locationLabel: row.locationLabel,
         cover:
           row.coverId && row.coverType && row.coverUrl !== null
             ? {
@@ -4340,6 +4357,7 @@ export class NoteService implements NoteCardProjector {
     viewerID: string,
     noteId: string,
     sections: NoteChatMediaSection[],
+    mediaTypes?: ReadonlyArray<'IMAGE' | 'VIDEO'>,
   ): Promise<NoteChatMediaImportDto> {
     const uploadService = this.uploadService;
     if (!uploadService) {
@@ -4384,6 +4402,9 @@ export class NoteService implements NoteCardProjector {
         if (typeof objectKey !== 'string') continue;
         const row = rowByKey.get(objectKey);
         if (!row || seen.has(objectKey)) continue;
+        if (mediaTypes && !mediaTypes.includes(row.type as 'IMAGE' | 'VIDEO')) {
+          continue;
+        }
         seen.add(objectKey);
         targets.push({ row, section });
       }
