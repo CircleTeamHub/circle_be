@@ -482,6 +482,7 @@ const MAX_NOTE_MEDIA_ITEMS = 50;
 const MAX_EXPORT_MEDIA_ITEMS = 50;
 const MAX_EXPORT_SINGLE_MEDIA_BYTES = 8 * 1024 * 1024;
 const MAX_EXPORT_TOTAL_MEDIA_BYTES = 16 * 1024 * 1024;
+const NOTE_LONG_IMAGE_READ_TIMEOUT_MS = 15_000;
 const MAX_PDF_EMBEDDED_IMAGES = 4;
 
 /** NoteShareLink 上参与「快照筛选」的列，buildShareLinkNoteFilter 的入参。 */
@@ -1570,10 +1571,12 @@ export class NoteService implements NoteCardProjector {
     }
     if (!this.uploadService)
       throw new ServiceUnavailableException('File export is not configured');
+    const abortSignal = AbortSignal.timeout(NOTE_LONG_IMAGE_READ_TIMEOUT_MS);
     return renderNoteLongImage(note.title, parts, (key) =>
       this.uploadService!.downloadObjectBuffer(
         key,
         MAX_EXPORT_SINGLE_MEDIA_BYTES,
+        abortSignal,
       ),
     );
   }
