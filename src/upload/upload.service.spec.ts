@@ -1,3 +1,4 @@
+import { PassThrough } from 'node:stream';
 import {
   PUBLIC_READ_UPLOAD_FOLDERS,
   UploadService,
@@ -1187,6 +1188,36 @@ describe('UploadService', () => {
       service.downloadObjectBuffer('notes/user-1/stream.jpg', 5),
     ).rejects.toThrow('Object exceeds maximum download size');
     expect(destroy).toHaveBeenCalled();
+  });
+
+  it('cancels an object request and destroys a stalled response body', async () => {
+    const service = new UploadService({ get: () => null } as any);
+    const body = new PassThrough();
+    const send = jest.fn().mockResolvedValue({ Body: body });
+    Object.assign(service, { enabled: true, client: { send } });
+    const controller = new AbortController();
+    const outcome = Promise.allSettled([
+      service.downloadObjectBuffer(
+        'notes/user-1/picture.png',
+        8,
+        controller.signal,
+      ),
+    ]);
+
+    try {
+      await Promise.resolve();
+      expect(send).toHaveBeenCalledWith(expect.anything(), {
+        abortSignal: controller.signal,
+      });
+      controller.abort();
+      expect(body.destroyed).toBe(true);
+      expect(await outcome).toMatchObject([
+        { status: 'rejected', reason: { name: 'AbortError' } },
+      ]);
+    } finally {
+      body.destroy();
+      await outcome;
+    }
   });
 
   it('createPresignedGetUrl forwards a fixed signingDate so windowed URLs stay byte-identical', async () => {

@@ -27,6 +27,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'crypto';
+import { addAbortSignal, type Readable } from 'node:stream';
 import { createLoggingConfig } from 'src/logging/logging.config';
 import { logExternalCallFailure } from 'src/logging/external-service.logger';
 import { instrumentObjectStorageClient } from './object-storage-metrics';
@@ -831,7 +832,11 @@ export class UploadService implements OnModuleInit {
     return null;
   }
 
-  async downloadObjectBuffer(key: string, maxBytes?: number): Promise<Buffer> {
+  async downloadObjectBuffer(
+    key: string,
+    maxBytes?: number,
+    abortSignal?: AbortSignal,
+  ): Promise<Buffer> {
     if (!this.enabled) {
       throw new ServiceUnavailableException('File upload is not configured');
     }
@@ -840,7 +845,9 @@ export class UploadService implements OnModuleInit {
       Bucket: this.bucket,
       Key: key,
     });
-    const response = await this.client.send(command);
+    const response = abortSignal
+      ? await this.client.send(command, { abortSignal })
+      : await this.client.send(command);
     if (
       typeof maxBytes === 'number' &&
       typeof response.ContentLength === 'number' &&
@@ -855,9 +862,12 @@ export class UploadService implements OnModuleInit {
     if (!response.Body) {
       return Buffer.alloc(0);
     }
+    const stream = abortSignal
+      ? addAbortSignal(abortSignal, response.Body as Readable)
+      : response.Body;
     const chunks: Buffer[] = [];
     let totalBytes = 0;
-    for await (const chunk of response.Body as AsyncIterable<Uint8Array>) {
+    for await (const chunk of stream as AsyncIterable<Uint8Array>) {
       totalBytes += chunk.byteLength;
       if (typeof maxBytes === 'number' && totalBytes > maxBytes) {
         const body = response.Body as { destroy?: () => void } | undefined;

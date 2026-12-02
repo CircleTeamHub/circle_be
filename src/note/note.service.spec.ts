@@ -2384,8 +2384,15 @@ describe('NoteService', () => {
       },
       { type: 'text', text: '公园\n一号路' },
     ]);
+    await jest.mocked(renderNoteLongImage).mock.calls[0][2](media[0].objectKey);
+    expect(uploadService.downloadObjectBuffer).toHaveBeenCalledWith(
+      media[0].objectKey,
+      8 * 1024 * 1024,
+      expect.any(AbortSignal),
+    );
     expect(uploadService.downloadObjectBuffer).not.toHaveBeenCalledWith(
       video.objectKey,
+      expect.anything(),
       expect.anything(),
     );
     expect(uploadService.uploadBuffer.mock.calls[0][0]).toMatchObject({
@@ -2694,6 +2701,7 @@ describe('NoteService', () => {
     expect(uploadService.downloadObjectBuffer).toHaveBeenCalledWith(
       'notes/user-1/1.png',
       8 * 1024 * 1024,
+      expect.any(AbortSignal),
     );
     expect(
       uploadService.uploadBuffer.mock.calls[0][0].body
