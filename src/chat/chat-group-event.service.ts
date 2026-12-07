@@ -34,8 +34,13 @@ interface EventCursor {
   id: string;
 }
 
+/**
+ * 群日志只记成员进出(加入/退出/被踢/入群申请/拉黑)和管理操作(禁言/权限/群主/
+ * 进群开关)。不在表里的种类 recordInTx 直接丢弃、listEvents 也不列出旧行:
+ * 改名/头像/公告是日常编辑;建群、清空群记录按 11.16 清单第 48 条不进群日志
+ * (聊天里那条系统提示照旧)。
+ */
 export const IMPORTANT_GROUP_EVENT_KINDS = [
-  'group-created',
   'member-joined',
   'member-left',
   'member-removed',
@@ -43,7 +48,6 @@ export const IMPORTANT_GROUP_EVENT_KINDS = [
   'member-silenced',
   'member-unsilenced',
   'owner-transferred',
-  'history-cleared',
   'mute-all-changed',
   'policy-changed',
   'admission-reviewed',

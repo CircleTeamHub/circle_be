@@ -47,6 +47,8 @@ describe('ChatGroupEventService', () => {
     'group-renamed',
     'group-avatar-updated',
     'group-notice-updated',
+    'group-created',
+    'history-cleared',
   ] as const)(
     'does not persist routine %s edits as group log notifications',
     async (kind) => {
@@ -69,6 +71,30 @@ describe('ChatGroupEventService', () => {
         'group-notice-updated',
       ]),
     );
+  });
+
+  // 产品口径(11.16 清单第 48 条):群日志看成员进出(加入/退出/被踢/入群申请/
+  // 拉黑)和管理操作(禁言/权限/群主/进群开关);建群、清空群记录不进群日志,
+  // 旧行也不再列出。
+  it('lists only member movement and moderation events, hiding old created/cleared rows', async () => {
+    await service.listEvents('owner-1', 'conv-1', { limit: 2 });
+    const where = prisma.chatGroupEvent.findMany.mock.calls[0][0].where;
+    expect(where.kind.in).toEqual(
+      expect.arrayContaining([
+        'admission-reviewed',
+        'member-banned',
+        'member-joined',
+        'member-left',
+        'member-removed',
+        'member-role-changed',
+        'member-silenced',
+        'member-unsilenced',
+        'mute-all-changed',
+        'owner-transferred',
+        'policy-changed',
+      ]),
+    );
+    expect(where.kind.in).toHaveLength(11);
   });
 
   it('searches the requested person role in the database before pagination', async () => {
