@@ -3063,6 +3063,7 @@ export class NoteService implements NoteCardProjector {
     viewerID: string,
     ratings: NoteRatingCounters,
     presignedUrls?: Map<string, string>,
+    revealLocation = false,
   ): NoteSummaryDto {
     // 置顶与分组是主人整理自己笔记本的私人标记，与 remark / collectedFrom 一样
     // 不随笔记内容外发：非主人（含分享链接的访客 viewer）恒为 pinned=false、
@@ -3125,8 +3126,9 @@ export class NoteService implements NoteCardProjector {
       contactCount: contactItems.length,
       groupCardCount: groupItems.length,
       hasLocation: facts.hasLocation,
-      // 位置文字只给主人做本地搜索;他人看位置走详情,摘要里不额外外发。
-      locationLabel: isOwner ? facts.locationLabel : null,
+      // 位置文字给主人做本地搜索;他人看位置走详情,摘要里默认不外发。
+      // 群笔记列表例外(revealLocation):成员要按地址搜、按城市分组。
+      locationLabel: isOwner || revealLocation ? facts.locationLabel : null,
       cardPreview: {
         contacts: this.toCardPeers(contactItems),
         groups: this.toCardPeers(groupItems, true),
@@ -3406,6 +3408,7 @@ export class NoteService implements NoteCardProjector {
   private async mapSummaryListResolved(
     notes: Array<NoteSummaryBase & { sections?: unknown }>,
     viewerID: string,
+    options: { revealLocation?: boolean } = {},
   ): Promise<NoteSummaryDto[]> {
     if (notes.length === 0) return [];
     const projections = await this.loadSummaryProjections(
@@ -3498,6 +3501,7 @@ export class NoteService implements NoteCardProjector {
         viewerID,
         ratingsOf(note),
         presigned,
+        options.revealLocation,
       );
     });
   }
@@ -3827,7 +3831,10 @@ export class NoteService implements NoteCardProjector {
       orderBy: [{ updatedAt: 'desc' }],
       take: GROUP_BOUND_NOTES_MAX,
     });
-    return this.mapSummaryListResolved(notes, viewerID);
+    // 成员点进详情本来就看得到位置;列表带上位置文字,群笔记页才能按地址搜、按城市分组。
+    return this.mapSummaryListResolved(notes, viewerID, {
+      revealLocation: true,
+    });
   }
 
   /**

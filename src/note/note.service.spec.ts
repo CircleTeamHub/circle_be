@@ -1536,6 +1536,20 @@ describe('NoteService', () => {
 
       expect(result.locationLabel).toBeNull();
     });
+
+    // 群笔记页要能按地址搜、按城市分组:群成员本来就能点进详情看到位置,
+    // 群笔记列表把位置文字一起给成员,不多暴露什么。
+    it('gives group members the location label of the notes bound to their group', async () => {
+      prisma.chatMember.findUnique.mockResolvedValueOnce({ leftAt: null });
+      prisma.note.findMany.mockResolvedValueOnce([withLocation('user-1')]);
+
+      const [item] = await service.listGroupBoundNotes('user-2', 'conv-1');
+
+      expect(item.locationLabel).toBe('静安店 上海市静安区南京西路 1 号');
+      // 其余主人私有字段照旧不给。
+      expect(item.remark).toBeNull();
+      expect(item.sourceConversationID).toBeNull();
+    });
   });
 
   it('lists only the owner notes with summary fields', async () => {
