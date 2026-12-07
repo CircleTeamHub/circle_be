@@ -23,7 +23,9 @@ const MAX_TABLE_SWEEP_DURATION_MS = 15_000;
  * （「新的朋友」页有回溯价值）。都可用 env 覆盖；设 0 = 关闭该表清理，
  * 保守可回退 —— 这正是把「产品决定」做成配置而不是硬编码的原因。
  *
- * 已读/未读均删：留着一条 200 天前的未读通知只会让未读数永远不归零。
+ * 只删已读或已删除的：未读通知无论多老都保留（2026-12-06 产品决定，用户
+ * 没看过的通知不能被系统替他清掉）。代价是未读数可能长期不归零，由用户自己
+ * 点开或「全部已读」来清。
  * review 修复：不再单发全表 deleteMany —— 成熟表上那是一次顺序扫描 + 一个
  * 巨型删除事务（锁与 WAL 都不友好）。改为 createdAt 索引（见
  * 20260721170000_retention_createdat_indexes）+ 每批 1000 行的短事务删除，
@@ -72,6 +74,7 @@ export class NotificationRetentionCleanup {
             WITH expired AS (
               SELECT "id" FROM "Notification"
               WHERE "createdAt" < ${cutoff}
+                AND ("read" = true OR "deleted" = true)
               ORDER BY "createdAt"
               LIMIT ${take}
               FOR UPDATE SKIP LOCKED
