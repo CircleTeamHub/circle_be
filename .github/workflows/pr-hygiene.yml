@@ -1,0 +1,99 @@
+# Cheap PR rules from AGENTS.md「开发规则」that need no build. Runs on every
+# PR, docs-only ones included (unlike ci.yml), and finishes in seconds:
+#   - PR title follows Conventional Commits
+#   - no build artifacts, archives, logs, .env files or files over 2 MB
+#   - npm is the only package manager (package-lock.json only)
+#   - merged Prisma migrations are append-only (label
+#     `migration-rewrite-approved` for a deliberate baseline reset, see
+#     docs/migration-baseline.md)
+
+name: PR Hygiene
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: pr-hygiene-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  hygiene:
+    name: PR hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Conventional Commits title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          pattern='^(feat|fix|perf|refactor|docs|test|chore|ci|build|revert|style)(\([A-Za-z0-9._/-]+\))?!?: .+'
+          if ! printf '%s' "$TITLE" | grep -Eq "$pattern"; then
+            echo "::error::PR title must follow Conventional Commits, e.g. 'fix(chat): 修复置顶消息丢失'. Got: $TITLE"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Changed-file rules
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          MIGRATION_REWRITE_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'migration-rewrite-approved') }}
+        run: |
+          set -euo pipefail
+          files="$RUNNER_TEMP/pr-files.tsv"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
+            --jq '.[] | [.status, .filename] | @tsv' > "$files"
+
+          max_bytes=$((2 * 1024 * 1024))
+          failed=0
+          fail() { echo "::error file=$2::$1"; failed=1; }
+
+          while IFS=$'\t' read -r status path; do
+            if [ "$status" != removed ] && [ -f "$path" ]; then
+              size="$(stat -c %s "$path")"
+              [ "$size" -le "$max_bytes" ] || fail "File is $((size / 1024)) KB; keep files under 2 MB in git" "$path"
+            fi
+            [ "$status" = removed ] && continue
+
+            case "$path" in
+              dist/*|*/dist/*|build/*|*/build/*|coverage/*|*/coverage/*|node_modules/*|*/node_modules/*)
+                fail "Build output must not be committed" "$path" ;;
+            esac
+            if printf '%s' "$path" | grep -Eqi '\.(apk|aab|ipa|zip|tar|tgz|gz|7z|jar|dmg|exe|log|sqlite|db)$'; then
+              fail "Artifacts, archives and logs must not be committed" "$path"
+            fi
+            base="${path##*/}"
+            case "$base" in
+              *.example) ;;
+              .env|.env.*) fail "Env files must not be committed; use a *.example template" "$path" ;;
+            esac
+            case "$base" in
+              pnpm-lock.yaml|yarn.lock|bun.lockb|bun.lock)
+                fail "npm is the only package manager here; package-lock.json is the lockfile" "$path" ;;
+            esac
+          done < "$files"
+
+          # Append-only migrations: anything but a new file under an existing
+          # migration directory rewrites history that production already applied.
+          if [ "$MIGRATION_REWRITE_APPROVED" != true ]; then
+            while IFS=$'\t' read -r status path; do
+              case "$path" in
+                prisma/migrations/migration_lock.toml) ;;
+                prisma/migrations/*)
+                  [ "$status" = added ] || fail "Merged migrations are append-only ($status). Add a new migration instead" "$path" ;;
+              esac
+            done < "$files"
+          fi
+
+          [ "$failed" -eq 0 ] || exit 1
+          echo "PR hygiene OK ($(wc -l < "$files") files checked)"
