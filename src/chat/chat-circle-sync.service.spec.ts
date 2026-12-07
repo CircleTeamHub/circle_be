@@ -8,6 +8,7 @@ import { RedisService } from '../redis/redis.service';
 const membershipNoticesMock = {
   deliverMembershipNotices: jest.fn().mockResolvedValue(undefined),
 };
+const autoMessagesMock = { welcome: jest.fn().mockResolvedValue(undefined) };
 
 describe('ChatCircleSyncService', () => {
   const prisma = {
@@ -63,6 +64,7 @@ describe('ChatCircleSyncService', () => {
     groupEvents as never,
     redis as never,
     membershipNoticesMock as never,
+    autoMessagesMock as never,
   );
   const runTx = async (cb: (tx: typeof prisma) => unknown) => cb(prisma);
   /** 圈子成员与座位的差集(circleSeatDiffQuery 的结果行)。 */
@@ -124,6 +126,7 @@ describe('ChatCircleSyncService', () => {
         groupEvents as never,
         redis as never,
         membershipNoticesMock as never,
+        autoMessagesMock as never,
       );
       (sync as unknown as { logger: LoggerService }).logger =
         WinstonModule.createLogger({ instance: logger });
@@ -740,6 +743,15 @@ describe('ChatCircleSyncService', () => {
     });
     expect(systemMessage.emit).not.toHaveBeenCalled();
     expect(prisma.user.findMany).not.toHaveBeenCalled();
+    // 入群欢迎语(群主设置了才发,由服务自己判断)。
+    expect(autoMessagesMock.welcome).toHaveBeenCalledWith('conv-1', [
+      'new-member',
+    ]);
+  });
+  it('does not welcome anyone when the reconciliation only removed seats', async () => {
+    autoMessagesMock.welcome.mockClear();
+    await (service as any).emitMembershipNotices('conv-1', [], ['gone']);
+    expect(autoMessagesMock.welcome).not.toHaveBeenCalled();
   });
   it('silently releases a seat without a member-left chat message', async () => {
     await service.detachSeat('u1', 'conv-1', 'removed');
@@ -1027,6 +1039,7 @@ describe('ChatCircleSyncService', () => {
         groupEvents as never,
         redis as never,
         membershipNoticesMock as never,
+        autoMessagesMock as never,
       );
       const since = new Date(Date.now() - 120_000);
       prisma.$queryRaw.mockResolvedValueOnce([
@@ -1049,6 +1062,7 @@ describe('ChatCircleSyncService', () => {
         groupEvents as never,
         redis as never,
         membershipNoticesMock as never,
+        autoMessagesMock as never,
       );
       const ensure = jest
         .spyOn(restarted, 'ensureCircleConversation')
@@ -1142,6 +1156,7 @@ describe('circle sync durable scan progress', () => {
       {} as never,
       redis as never,
       membershipNoticesMock as never,
+      autoMessagesMock as never,
     );
   beforeEach(() => {
     jest.resetAllMocks();
@@ -1276,6 +1291,7 @@ describe('circle sync durable scan progress', () => {
         {} as never,
         reader,
         membershipNoticesMock as never,
+        autoMessagesMock as never,
       );
       (service as any).scanCursor = local;
       const expected =
@@ -1725,6 +1741,7 @@ describe('ChatCircleSyncService.syncCircleSeatsCoalesced', () => {
     {} as never,
     {} as never,
     membershipNoticesMock as never,
+    autoMessagesMock as never,
   );
 
   type Deferred = {

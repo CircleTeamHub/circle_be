@@ -2791,6 +2791,8 @@ model ChatConversation {
   groupEvents           ChatGroupEvent[]
   joinBans              ChatGroupJoinBan[]
   pinnedMessages        ChatPinnedMessage[]
+  autoMessage           ChatGroupAutoMessage?
+  autoReplies           ChatGroupAutoReply[]
   // burnDurationSec IS NOT NULL 的轮转扫描使用 migration 中的 partial index；
   // Prisma schema 无法表达 WHERE 条件。
 
@@ -3106,6 +3108,33 @@ model ChatGroupJoinBan {
   conversation ChatConversation @relation(fields: [conversationID], references: [id], onDelete: Cascade)
 
   @@id([conversationID, userID])
+}
+
+/// 群欢迎语(群主/管理员设置):新成员入群后以群主名义 @ 新人发一条。空串 = 关闭。
+/// 单独一张表,不往 ChatConversation 加列:那是每条消息都要改的热表。
+model ChatGroupAutoMessage {
+  conversationID String   @id
+  welcomeText    String   @default("") @db.VarChar(200)
+  updatedByID    String
+  updatedAt      DateTime @updatedAt
+
+  conversation ChatConversation @relation(fields: [conversationID], references: [id], onDelete: Cascade)
+}
+
+/// 群关键词自动回复:成员消息含关键词时以群主名义回复。每群最多 GROUP_AUTO_REPLY_MAX 条。
+/// lastRepliedAt 是每条规则的冷却水位(条件更新抢占,多实例安全)。
+model ChatGroupAutoReply {
+  id             String    @id @default(uuid())
+  conversationID String
+  keyword        String    @db.VarChar(20)
+  replyText      String    @db.VarChar(200)
+  position       Int
+  lastRepliedAt  DateTime?
+  createdAt      DateTime  @default(now())
+
+  conversation ChatConversation @relation(fields: [conversationID], references: [id], onDelete: Cascade)
+
+  @@index([conversationID, position])
 }
 
 /// 会话里置顶的消息:一个会话最多 CHAT_PINNED_MESSAGES_MAX 条,群里群主/管理员可设,

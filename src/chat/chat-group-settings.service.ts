@@ -730,8 +730,11 @@ export class ChatGroupSettingsService {
     }
   }
 
-  /** 锁外快照:本人在座 + 是 GROUP;返回本人角色(独立群/圈子群各自算)。 */
-  private async preflightGroup(
+  /**
+   * 锁外快照:本人在座 + 是 GROUP;返回本人角色(独立群/圈子群各自算)。
+   * ChatGroupAutoMessageService 的配置读写也用它判群主/管理员。
+   */
+  async preflightGroup(
     conversationId: string,
     actorId: string,
   ): Promise<{ circleID: string | null; actorRole: GroupRole | null }> {

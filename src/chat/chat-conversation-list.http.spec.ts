@@ -15,6 +15,7 @@ import { JwtGuard } from 'src/guards/jwt.guard';
 import { UserThrottlerGuard } from 'src/guards/user-throttler.guard';
 import { ChatGroupAdminService } from './chat-group-admin.service';
 import { ChatGroupEventService } from './chat-group-event.service';
+import { ChatGroupAutoMessageService } from './chat-group-auto-message.service';
 import { ChatGroupSettingsService } from './chat-group-settings.service';
 import { ChatClearRequestService } from './chat-clear-request.service';
 import { ChatController } from './chat.controller';
@@ -84,6 +85,7 @@ describe('/chat/conversations HTTP pipeline', () => {
         { provide: ChatGroupEventService, useValue: {} },
         { provide: ChatGroupSettingsService, useValue: groupSettings },
         { provide: ChatClearRequestService, useValue: {} },
+        { provide: ChatGroupAutoMessageService, useValue: {} },
       ],
     })
       .overrideGuard(JwtGuard)

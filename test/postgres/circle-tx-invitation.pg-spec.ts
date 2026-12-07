@@ -770,6 +770,7 @@ describePostgres('circle invitation transactions (PostgreSQL)', () => {
         { record: async () => undefined } as never,
         {} as never,
         membershipNoticesMock as never,
+        { welcome: async () => undefined } as never,
       );
       const ensure = jest.spyOn(sync, 'ensureCircleConversation');
       const service = new CircleInvitationService(

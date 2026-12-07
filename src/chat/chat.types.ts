@@ -352,6 +352,13 @@ export interface ChatGroupEventDto {
   createdAt: string;
 }
 
+/** 群欢迎语 + 关键词自动回复配置(GET/PUT /chat/conversations/:id/auto-messages*,群主/管理员)。 */
+export interface ChatGroupAutoMessagesDto {
+  /** 空串 = 不发欢迎语。 */
+  welcomeText: string;
+  autoReplies: { id: string; keyword: string; replyText: string }[];
+}
+
 export interface ChatGroupEventsPageDto {
   events: ChatGroupEventDto[];
   /** 继续向更早翻页的游标;到头为 null。 */

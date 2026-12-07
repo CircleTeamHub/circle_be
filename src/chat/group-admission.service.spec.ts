@@ -303,15 +303,18 @@ function harness(approval = true, crowded = true) {
   tx.groupAdmissionDelivery.updateMany = jest
     .fn()
     .mockResolvedValue({ count: 0 });
+  const autoMessages = { welcome: jest.fn().mockResolvedValue(undefined) };
   const service = new GroupAdmissionService(
     prisma,
     chat,
     broadcast as any,
     messages as any,
     notifications as any,
+    autoMessages as any,
   );
   return {
     service,
+    autoMessages,
     prisma,
     tx,
     seats,
@@ -974,6 +977,30 @@ describe('Group admission small-group direct join', () => {
       }),
     );
     expect(h.messages.insertServerMessage).not.toHaveBeenCalled();
+    // 入座提交之后才发欢迎语(在群行锁事务里发会卡在同一把锁上)。
+    expect(h.autoMessages.welcome).toHaveBeenCalledWith('g', ['guest']);
+  });
+
+  it('welcomes everyone who joined in one delivery round with a single message', async () => {
+    const h = harness(false, false);
+    befriend(h, 'owner', ['guest', 'friend']);
+    await h.service.invite('owner', 'g', ['guest', 'friend']);
+    const joined = [...h.admissions.values()].map((admission, n) => ({
+      id: `joined-${n}`,
+      admission,
+      recipientID: admission.applicantID,
+      actorID: 'owner',
+      event: 'JOINED',
+      attempts: 0,
+    }));
+    h.tx.groupAdmissionDelivery.findMany.mockResolvedValue(joined);
+    h.autoMessages.welcome.mockRejectedValueOnce(new Error('db'));
+    await expect(h.service.flush()).resolves.toBeUndefined();
+    expect(h.autoMessages.welcome).toHaveBeenCalledTimes(1);
+    expect(h.autoMessages.welcome).toHaveBeenCalledWith('g', [
+      'guest',
+      'friend',
+    ]);
   });
 });
 

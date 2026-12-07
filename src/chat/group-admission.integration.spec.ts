@@ -80,6 +80,7 @@ run('Group admission PostgreSQL transactions', () => {
       {} as any,
       {} as any,
       {} as any,
+      { welcome: async () => undefined } as any,
     );
     // Delivery has independent tests; leave durable jobs in the DB for assertions.
     jest.spyOn(service, 'flush').mockResolvedValue(undefined);

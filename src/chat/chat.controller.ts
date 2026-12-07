@@ -32,12 +32,17 @@ import {
   IdempotencyService,
 } from 'src/idempotency/idempotency.service';
 import { ChatGroupAdminService } from './chat-group-admin.service';
+import { ChatGroupAutoMessageService } from './chat-group-auto-message.service';
 import { ChatGroupEventService } from './chat-group-event.service';
 import { ChatGroupSettingsService } from './chat-group-settings.service';
 import { ChatClearRequestService } from './chat-clear-request.service';
 import { GroupAdmissionService } from './group-admission.service';
 import { ChatService } from './chat.service';
 import { ClearHistoryDto } from './dto/clear-history.dto';
+import {
+  SetGroupAutoRepliesDto,
+  SetGroupWelcomeDto,
+} from './dto/group-auto-messages.dto';
 import { ABNORMAL_INACTIVE_DAYS_DEFAULT } from './chat-group-abnormal-members';
 import {
   AbnormalMembersQueryDto,
@@ -74,6 +79,7 @@ import { SyncQueryDto } from './dto/sync-query.dto';
 import type {
   ChatAbnormalMembersDto,
   ChatConversationDto,
+  ChatGroupAutoMessagesDto,
   ChatGroupEventsPageDto,
   ChatGroupManagerDto,
   ChatGroupPoliciesDto,
@@ -113,6 +119,7 @@ export class ChatController {
     private readonly groupSettings: ChatGroupSettingsService,
     private readonly clearRequests: ChatClearRequestService,
     private readonly idempotency: IdempotencyService,
+    private readonly groupAutoMessages: ChatGroupAutoMessageService,
   ) {}
 
   @Get('conversations')
@@ -526,6 +533,45 @@ export class ChatController {
       conversationId,
       body.notice,
       body.noticePinned,
+    );
+  }
+
+  @Get('conversations/:id/auto-messages')
+  @ApiOperation({ summary: '群欢迎语与关键词自动回复配置(群主/管理员)' })
+  getGroupAutoMessages(
+    @Req() req: RequestWithUser,
+    @Param('id', ParseUUIDPipe) conversationId: string,
+  ): Promise<ChatGroupAutoMessagesDto> {
+    return this.groupAutoMessages.getConfig(req.user.userId, conversationId);
+  }
+
+  @Put('conversations/:id/auto-messages/welcome')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @ApiOperation({ summary: '设置入群欢迎语(群主/管理员;空串关闭)' })
+  setGroupWelcome(
+    @Req() req: RequestWithUser,
+    @Param('id', ParseUUIDPipe) conversationId: string,
+    @Body() body: SetGroupWelcomeDto,
+  ): Promise<ChatGroupAutoMessagesDto> {
+    return this.groupAutoMessages.setWelcome(
+      req.user.userId,
+      conversationId,
+      body.text,
+    );
+  }
+
+  @Put('conversations/:id/auto-messages/replies')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @ApiOperation({ summary: '整表替换群关键词自动回复(群主/管理员)' })
+  setGroupAutoReplies(
+    @Req() req: RequestWithUser,
+    @Param('id', ParseUUIDPipe) conversationId: string,
+    @Body() body: SetGroupAutoRepliesDto,
+  ): Promise<ChatGroupAutoMessagesDto> {
+    return this.groupAutoMessages.setReplies(
+      req.user.userId,
+      conversationId,
+      body.rules,
     );
   }
 

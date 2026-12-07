@@ -16,6 +16,7 @@ import { AppAudienceGuard } from 'src/guards/app-audience.guard';
 import { JwtGuard } from 'src/guards/jwt.guard';
 import { ChatGroupAdminService } from './chat-group-admin.service';
 import { ChatGroupEventService } from './chat-group-event.service';
+import { ChatGroupAutoMessageService } from './chat-group-auto-message.service';
 import { ChatGroupSettingsService } from './chat-group-settings.service';
 import { ChatClearRequestService } from './chat-clear-request.service';
 import { ChatController } from './chat.controller';
@@ -78,6 +79,7 @@ describe('/chat/conversations/:id/burn HTTP pipeline', () => {
         { provide: ChatGroupEventService, useValue: {} },
         { provide: ChatGroupSettingsService, useValue: {} },
         { provide: ChatClearRequestService, useValue: {} },
+        { provide: ChatGroupAutoMessageService, useValue: {} },
       ],
     })
       .overrideGuard(JwtGuard)

@@ -19,6 +19,7 @@ import { ChatGateway } from './chat.gateway';
 import { ChatGroupAdminService } from './chat-group-admin.service';
 import { ChatGroupEventService } from './chat-group-event.service';
 import { ChatGroupSettingsService } from './chat-group-settings.service';
+import { ChatGroupAutoMessageService } from './chat-group-auto-message.service';
 import { ChatClearRequestService } from './chat-clear-request.service';
 import { ChatMediaService } from './chat-media.service';
 import { ChatPushService } from './chat-push.service';
@@ -60,6 +61,7 @@ import { ChatDirectAutoReplyProcessor } from './chat-direct-auto-reply.processor
     ChatGroupAdminService,
     ChatGroupEventService,
     ChatGroupSettingsService,
+    ChatGroupAutoMessageService,
     ChatClearRequestService,
     ChatMediaService,
     ChatPushService,

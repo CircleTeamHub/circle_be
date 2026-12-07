@@ -125,6 +125,9 @@ describe('ChatGateway', () => {
     processMessage: jest.fn().mockResolvedValue(undefined),
     processEnqueuedJob: jest.fn().mockResolvedValue(undefined),
   };
+  const groupAutoMessages = {
+    replyToKeyword: jest.fn().mockResolvedValue(undefined),
+  };
   const metrics: jest.Mocked<ChatMetrics> = {
     registry: {} as ChatMetrics['registry'],
     observeConnectionOpened: jest.fn(),
@@ -148,6 +151,7 @@ describe('ChatGateway', () => {
     presence as never,
     supportRecharge as never,
     directAutoReply as never,
+    groupAutoMessages as never,
   );
   (gateway as any).metrics = metrics;
 
@@ -1666,6 +1670,7 @@ describe('ChatGateway', () => {
         presence as never,
         supportRecharge as never,
         directAutoReply as never,
+        groupAutoMessages as never,
       );
     };
 
@@ -1750,6 +1755,45 @@ describe('ChatGateway', () => {
       // 已知任务 id:不再按消息 id 各查一次任务表。
       expect(supportRecharge.processMessage).not.toHaveBeenCalled();
       expect(directAutoReply.processMessage).not.toHaveBeenCalled();
+    });
+
+    // 群关键词自动回复:首次投递后尽力而为地交给服务匹配;幂等重发不再触发。
+    it('hands a freshly sent message to the group keyword auto-reply', async () => {
+      const message = {
+        id: 'msg-k',
+        conversationId: 'grp',
+        height: 4,
+        d: 'd1',
+      };
+      chatService.sendMessage.mockResolvedValue({
+        reused: false,
+        enqueuedJobs: NOTHING_ENQUEUED,
+        message,
+      });
+      groupAutoMessages.replyToKeyword.mockRejectedValueOnce(new Error('db'));
+      const ack = jest.fn();
+      await gateway['handleSend'](
+        fakeSocket() as never,
+        'u1',
+        payload as never,
+        ack,
+      );
+      expect(ack).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+      expect(groupAutoMessages.replyToKeyword).toHaveBeenCalledWith(message);
+
+      groupAutoMessages.replyToKeyword.mockClear();
+      chatService.sendMessage.mockResolvedValue({
+        reused: true,
+        enqueuedJobs: null,
+        message,
+      });
+      await gateway['handleSend'](
+        fakeSocket() as never,
+        'u1',
+        payload as never,
+        jest.fn(),
+      );
+      expect(groupAutoMessages.replyToKeyword).not.toHaveBeenCalled();
     });
 
     // 原来每条消息(含群消息)都无条件按消息 id 各查一次两张任务表。

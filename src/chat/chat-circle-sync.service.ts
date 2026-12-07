@@ -17,6 +17,7 @@ import {
 } from './chat-circle-seat-diff.query';
 import { ChatGroupEventService } from './chat-group-event.service';
 import { ChatSystemMessageService } from './chat-system-message.service';
+import { ChatGroupAutoMessageService } from './chat-group-auto-message.service';
 import { sanitizeLogValue } from '../logging/log-sanitizer';
 import { attemptDiagnostic } from '../logging/http-failure.logger';
 
@@ -116,6 +117,7 @@ export class ChatCircleSyncService {
     private readonly groupEvents: ChatGroupEventService,
     private readonly redis: RedisService,
     private readonly notifications: NotificationService,
+    private readonly autoMessages: ChatGroupAutoMessageService,
   ) {}
 
   /**
@@ -946,6 +948,10 @@ export class ChatCircleSyncService {
           actorId: null,
           targetIds: removed,
         });
+      }
+      // 群主设置了欢迎语才会真的发(服务里判断);对账一次入座多人只 @ 一次。
+      if (joined.length > 0) {
+        await this.autoMessages.welcome(conversationId, joined);
       }
     } catch (error) {
       attemptDiagnostic(() =>
