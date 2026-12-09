@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsArray, IsString, ValidateNested } from 'class-validator';
+import { IsArray, IsString, Matches, ValidateNested } from 'class-validator';
 
 // 这里只校验形状;去空白、长度、条数、关键词去重和敏感词在
 // ChatGroupAutoMessageService 里一次做完(规则与常量都在那一处)。
@@ -22,6 +22,11 @@ export class GroupAutoReplyRuleDto {
 }
 
 export class SetGroupAutoRepliesDto {
+  @ApiProperty({ description: '读取配置时返回的回复规则版本' })
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/)
+  replyRevision!: string;
+
   @ApiProperty({
     type: [GroupAutoReplyRuleDto],
     description: '整表替换,最多 20 条;按数组顺序匹配',

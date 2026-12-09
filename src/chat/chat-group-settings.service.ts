@@ -773,6 +773,15 @@ export class ChatGroupSettingsService {
     return { circleID, actorRole: circleGroupRole(membership) };
   }
 
+  async lockGroupForManager(
+    tx: Prisma.TransactionClient,
+    conversationId: string,
+    actorId: string,
+  ): Promise<void> {
+    const locked = await this.lockGroup(tx, conversationId);
+    this.assertManager(await this.actorRoleInTx(tx, locked, actorId));
+  }
+
   private async preflightStandalone(
     conversationId: string,
     actorId: string,

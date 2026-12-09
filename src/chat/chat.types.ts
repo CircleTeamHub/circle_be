@@ -357,6 +357,7 @@ export interface ChatGroupAutoMessagesDto {
   /** 空串 = 不发欢迎语。 */
   welcomeText: string;
   autoReplies: { id: string; keyword: string; replyText: string }[];
+  replyRevision: string;
 }
 
 export interface ChatGroupEventsPageDto {

@@ -31,7 +31,10 @@ describe('ChatGroupAutoMessageService', () => {
   };
   const systemMessage = { insertServerMessage: jest.fn() };
   const sensitiveWords = { check: jest.fn() };
-  const groupSettings = { preflightGroup: jest.fn() };
+  const groupSettings = {
+    preflightGroup: jest.fn(),
+    lockGroupForManager: jest.fn(),
+  };
   const service = new ChatGroupAutoMessageService(
     prisma as never,
     systemMessage as never,
@@ -111,6 +114,7 @@ describe('ChatGroupAutoMessageService', () => {
       await expect(service.getConfig('admin', 'conv-1')).resolves.toEqual({
         welcomeText: '欢迎',
         autoReplies: [{ id: 'r1', keyword: '地址', replyText: '上海' }],
+        replyRevision: expect.stringMatching(/^[a-f0-9]{64}$/),
       });
       expect(prisma.chatGroupAutoReply.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -141,14 +145,23 @@ describe('ChatGroupAutoMessageService', () => {
     });
 
     it('replaces the whole rule list in one transaction, keeping order', async () => {
-      await service.setReplies('admin', 'conv-1', [
-        { keyword: ' 地址 ', replyText: ' 上海 ' },
-        { keyword: '营业时间', replyText: '10-22' },
-      ]);
+      const previous = await service.getConfig('admin', 'conv-1');
+      await service.setReplies(
+        'admin',
+        'conv-1',
+        [
+          { keyword: ' 地址 ', replyText: ' 上海 ' },
+          { keyword: '营业时间', replyText: '10-22' },
+        ],
+        previous.replyRevision,
+      );
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-      expect(prisma.chatGroupAutoReply.deleteMany).toHaveBeenCalledWith({
-        where: { conversationID: 'conv-1' },
-      });
+      expect(groupSettings.lockGroupForManager).toHaveBeenCalledWith(
+        prisma,
+        'conv-1',
+        'admin',
+      );
+      expect(prisma.chatGroupAutoReply.deleteMany).not.toHaveBeenCalled();
       expect(prisma.chatGroupAutoReply.createMany).toHaveBeenCalledWith({
         data: [
           {
@@ -167,19 +180,35 @@ describe('ChatGroupAutoMessageService', () => {
       });
     });
 
+    it('rejects a stale revision before changing stored rules', async () => {
+      prisma.chatGroupAutoReply.findMany.mockResolvedValue([
+        { id: 'other-admin-rule', keyword: '价格', replyText: '见公告' },
+      ]);
+      await expect(
+        service.setReplies('admin', 'conv-1', [], 'stale'),
+      ).rejects.toMatchObject({ status: 409 });
+      expect(prisma.chatGroupAutoReply.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.chatGroupAutoReply.createMany).not.toHaveBeenCalled();
+    });
+
     it('rejects duplicate keywords (case-insensitive) and oversize lists', async () => {
       await expect(
-        service.setReplies('admin', 'conv-1', [
-          { keyword: 'Wifi', replyText: 'a' },
-          { keyword: 'wifi ', replyText: 'b' },
-        ]),
+        service.setReplies(
+          'admin',
+          'conv-1',
+          [
+            { keyword: 'Wifi', replyText: 'a' },
+            { keyword: 'wifi ', replyText: 'b' },
+          ],
+          'unused',
+        ),
       ).rejects.toBeInstanceOf(BadRequestException);
       const tooMany = Array.from(
         { length: GROUP_AUTO_REPLY_MAX + 1 },
         (_, n) => ({ keyword: `k${n}`, replyText: 'r' }),
       );
       await expect(
-        service.setReplies('admin', 'conv-1', tooMany),
+        service.setReplies('admin', 'conv-1', tooMany, 'unused'),
       ).rejects.toMatchObject({
         response: { errorCode: ChatErrorCode.InvalidPayload },
       });

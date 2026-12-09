@@ -572,6 +572,7 @@ export class ChatController {
       req.user.userId,
       conversationId,
       body.rules,
+      body.replyRevision,
     );
   }
 

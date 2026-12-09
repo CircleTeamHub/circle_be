@@ -1,9 +1,11 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
 } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { ChatErrorCode } from 'src/common/app-error-codes';
 import type { Prisma } from 'src/generated/prisma';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -68,42 +70,75 @@ export class ChatGroupAutoMessageService {
     const welcomeText = rawText.trim();
     if (welcomeText.length > GROUP_WELCOME_MAX_LENGTH) throw invalidPayload();
     this.assertClean(welcomeText);
-    await this.prisma.chatGroupAutoMessage.upsert({
-      where: { conversationID: conversationId },
-      create: {
-        conversationID: conversationId,
-        welcomeText,
-        updatedByID: actorId,
-      },
-      update: { welcomeText, updatedByID: actorId },
+    return this.prisma.$transaction(async (tx) => {
+      await this.groupSettings.lockGroupForManager(tx, conversationId, actorId);
+      await tx.chatGroupAutoMessage.upsert({
+        where: { conversationID: conversationId },
+        create: {
+          conversationID: conversationId,
+          welcomeText,
+          updatedByID: actorId,
+        },
+        update: { welcomeText, updatedByID: actorId },
+      });
+      return this.loadConfig(conversationId, tx);
     });
-    return this.loadConfig(conversationId);
   }
 
   async setReplies(
     actorId: string,
     conversationId: string,
     rawRules: readonly GroupAutoReplyRuleInput[],
+    expectedRevision: string,
   ): Promise<ChatGroupAutoMessagesDto> {
     await this.assertManager(conversationId, actorId);
     const rules = normalizeRules(rawRules);
     for (const rule of rules)
       this.assertClean(`${rule.keyword} ${rule.replyText}`);
-    await this.prisma.$transaction(async (tx) => {
-      await tx.chatGroupAutoReply.deleteMany({
-        where: { conversationID: conversationId },
-      });
-      if (rules.length === 0) return;
-      await tx.chatGroupAutoReply.createMany({
-        data: rules.map((rule, position) => ({
-          conversationID: conversationId,
-          keyword: rule.keyword,
-          replyText: rule.replyText,
-          position,
-        })),
-      });
+    return this.prisma.$transaction(async (tx) => {
+      await this.groupSettings.lockGroupForManager(tx, conversationId, actorId);
+      const current = await this.loadConfig(conversationId, tx);
+      if (current.replyRevision !== expectedRevision) {
+        throw new ConflictException('自动回复规则已更新，请刷新后重试');
+      }
+
+      const existingByKeyword = new Map(
+        current.autoReplies.map((rule, position) => [
+          rule.keyword,
+          { ...rule, position },
+        ]),
+      );
+      const retainedIds = new Set<string>();
+      const newRules: Prisma.ChatGroupAutoReplyCreateManyInput[] = [];
+      for (const [position, rule] of rules.entries()) {
+        const existing = existingByKeyword.get(rule.keyword);
+        if (existing?.replyText === rule.replyText) {
+          // Keep the cooldown for rules whose keyword and reply did not change.
+          retainedIds.add(existing.id);
+          if (existing.position !== position) {
+            await tx.chatGroupAutoReply.update({
+              where: { id: existing.id },
+              data: { position },
+            });
+          }
+        } else {
+          newRules.push({ ...rule, conversationID: conversationId, position });
+        }
+      }
+
+      const removedIds = current.autoReplies
+        .filter((rule) => !retainedIds.has(rule.id))
+        .map((rule) => rule.id);
+      if (removedIds.length) {
+        await tx.chatGroupAutoReply.deleteMany({
+          where: { id: { in: removedIds } },
+        });
+      }
+      if (newRules.length) {
+        await tx.chatGroupAutoReply.createMany({ data: newRules });
+      }
+      return this.loadConfig(conversationId, tx);
     });
-    return this.loadConfig(conversationId);
   }
 
   // ── 触发 ─────────────────────────────────────────────────────────────
@@ -272,19 +307,35 @@ export class ChatGroupAutoMessageService {
 
   private async loadConfig(
     conversationId: string,
+    client: Prisma.TransactionClient = this.prisma,
   ): Promise<ChatGroupAutoMessagesDto> {
     const [config, autoReplies] = await Promise.all([
-      this.prisma.chatGroupAutoMessage.findUnique({
+      client.chatGroupAutoMessage.findUnique({
         where: { conversationID: conversationId },
         select: { welcomeText: true },
       }),
-      this.prisma.chatGroupAutoReply.findMany({
+      client.chatGroupAutoReply.findMany({
         where: { conversationID: conversationId },
         orderBy: { position: 'asc' },
         select: { id: true, keyword: true, replyText: true },
       }),
     ]);
-    return { welcomeText: config?.welcomeText ?? '', autoReplies };
+    const replyRevision = createHash('sha256')
+      .update(
+        JSON.stringify(
+          autoReplies.map(({ id, keyword, replyText }) => [
+            id,
+            keyword,
+            replyText,
+          ]),
+        ),
+      )
+      .digest('hex');
+    return {
+      welcomeText: config?.welcomeText ?? '',
+      autoReplies,
+      replyRevision,
+    };
   }
 
   private async assertManager(

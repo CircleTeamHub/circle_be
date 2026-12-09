@@ -1,5 +1,7 @@
+import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { ChatGroupAutoMessageService } from 'src/chat/chat-group-auto-message.service';
+import { ChatGroupSettingsService } from 'src/chat/chat-group-settings.service';
 import { ChatSystemMessageService } from 'src/chat/chat-system-message.service';
 import type { ChatMessageDto } from 'src/chat/chat.types';
 import { describePostgres } from './pg-test-db';
@@ -77,7 +79,14 @@ describePostgres('group auto messages (PostgreSQL)', () => {
       live.prisma as never,
       systemMessage,
       { check: () => ({ blocked: false }) } as never,
-      {} as never,
+      new ChatGroupSettingsService(
+        live.prisma as never,
+        new ConfigService({}),
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+      ),
     );
   }, 60_000);
 
@@ -102,6 +111,43 @@ describePostgres('group auto messages (PostgreSQL)', () => {
       where: { conversationID: group },
     });
     expect(rule.lastRepliedAt).not.toBeNull();
+  });
+
+  it('serializes list writes and retains the existing rule cooldown', async () => {
+    const current = await service.getConfig(owner, group);
+    const rule = current.autoReplies[0];
+    const before = await live.prisma.chatGroupAutoReply.update({
+      where: { id: rule.id },
+      data: { lastRepliedAt: new Date() },
+    });
+    const writes = await Promise.allSettled(
+      ['营业时间', '联系方式'].map((keyword) =>
+        service.setReplies(
+          owner,
+          group,
+          [
+            { keyword: rule.keyword, replyText: rule.replyText },
+            { keyword, replyText: '群公告' },
+          ],
+          current.replyRevision,
+        ),
+      ),
+    );
+
+    expect(writes.filter(({ status }) => status === 'fulfilled')).toHaveLength(
+      1,
+    );
+    expect(writes.filter(({ status }) => status === 'rejected')).toMatchObject([
+      { reason: { status: 409 } },
+    ]);
+    const saved = await service.getConfig(owner, group);
+    expect(saved.autoReplies).toHaveLength(2);
+    expect(saved.replyRevision).not.toBe(current.replyRevision);
+    expect(saved.autoReplies[0].id).toBe(rule.id);
+    const after = await live.prisma.chatGroupAutoReply.findUniqueOrThrow({
+      where: { id: rule.id },
+    });
+    expect(after.lastRepliedAt).toEqual(before.lastRepliedAt);
   });
 
   it('posts the welcome from the owner and @-mentions the newcomer', async () => {
