@@ -3,6 +3,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GatewayTimeoutException,
   Injectable,
   Logger,
   NotFoundException,
@@ -1569,16 +1570,30 @@ export class NoteService implements NoteCardProjector {
         }
       }
     }
-    if (!this.uploadService)
+    const { uploadService } = this;
+    if (!uploadService)
       throw new ServiceUnavailableException('File export is not configured');
     const abortSignal = AbortSignal.timeout(NOTE_LONG_IMAGE_READ_TIMEOUT_MS);
-    return renderNoteLongImage(note.title, parts, (key) =>
-      this.uploadService!.downloadObjectBuffer(
-        key,
-        MAX_EXPORT_SINGLE_MEDIA_BYTES,
-        abortSignal,
-      ),
-    );
+    return renderNoteLongImage(note.title, parts, async (key) => {
+      try {
+        return await uploadService.downloadObjectBuffer(
+          key,
+          MAX_EXPORT_SINGLE_MEDIA_BYTES,
+          abortSignal,
+        );
+      } catch (error) {
+        if (
+          abortSignal.aborted &&
+          error instanceof Error &&
+          error.name === 'AbortError'
+        ) {
+          throw new GatewayTimeoutException(
+            'Timed out reading note media. Please try again.',
+          );
+        }
+        throw error;
+      }
+    });
   }
 
   private resolvePdfFontPath() {
