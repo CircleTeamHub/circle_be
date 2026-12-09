@@ -934,7 +934,7 @@ export class NoteSummaryDto {
   @ApiPropertyOptional({
     nullable: true,
     description:
-      '位置名称 + 地址(供主人按地址搜索);仅笔记主人可见,他人恒为 null',
+      '位置名称 + 地址。笔记主人可见，群绑定列表中的在座成员也可见。',
   })
   locationLabel?: string | null;
   @ApiProperty({

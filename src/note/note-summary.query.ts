@@ -105,16 +105,15 @@ export function noteSummaryProjectionQuery(
              ),
              false
            ) AS "hasLocation",
-           CASE WHEN jsonb_typeof(s."location") = 'object'
-                THEN NULLIF(
-                  concat_ws(
-                    ' ',
-                    NULLIF(btrim(COALESCE(s."location" ->> 'title', '')), ''),
-                    NULLIF(btrim(COALESCE(s."location" ->> 'address', '')), '')
-                  ),
-                  ''
-                )
-           END AS "locationLabel",
+           NULLIF(concat_ws(
+             ' ',
+             CASE WHEN jsonb_typeof(s."location" -> 'title') = 'string'
+                  THEN NULLIF(btrim(s."location" ->> 'title', ${JS_WHITESPACE_CHARS}::text), '')
+             END,
+             CASE WHEN jsonb_typeof(s."location" -> 'address') = 'string'
+                  THEN NULLIF(btrim(s."location" ->> 'address', ${JS_WHITESPACE_CHARS}::text), '')
+             END
+           ), '') AS "locationLabel",
            COALESCE(chosen."id", fallback."id") AS "coverId",
            COALESCE(chosen."type", fallback."type") AS "coverType",
            COALESCE(chosen."url", fallback."url") AS "coverUrl",

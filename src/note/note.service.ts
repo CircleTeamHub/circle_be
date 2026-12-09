@@ -398,7 +398,7 @@ type NoteSummaryFacts = {
   contactItems: Array<Record<string, unknown>> | null;
   groupItems: Array<Record<string, unknown>> | null;
   hasLocation: boolean;
-  /** 位置名称 + 地址;只回给笔记主人(见 buildSummaryDto)。 */
+  /** 位置名称 + 地址；可见性见 buildSummaryDto。 */
   locationLabel: string | null;
   /** thumbUrl 是未签名的小图地址，已确认与封面同属主；没有小图时为 null。 */
   cover: {

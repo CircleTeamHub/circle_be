@@ -100,6 +100,12 @@ function oldMapSummary(
     audioCount: note.audioCount ?? 0,
     mediaCount: note.mediaCount,
     ...availability,
+    locationLabel: isOwner
+      ? [sections.location?.title, sections.location?.address]
+          .map((value) => (typeof value === 'string' ? value.trim() : ''))
+          .filter(Boolean)
+          .join(' ') || null
+      : null,
     cardPreview,
     collectedFrom:
       isOwner && svc.isRecord(note.collectedFrom) ? note.collectedFrom : null,
@@ -613,7 +619,17 @@ describePostgres('note list summaries (PostgreSQL)', () => {
     });
     await note('n-location-null-island-titled', {
       content: 'x',
-      sections: { location: { latitude: 0, longitude: 0, title: '公司' } },
+      sections: {
+        location: {
+          latitude: 0,
+          longitude: 0,
+          title: '　公司\t',
+          address: ' 收货地址\u00a0',
+        },
+      },
+    });
+    await note('n-location-malformed-label', {
+      sections: { location: { title: 42, address: ['not a string'] } },
     });
     await note('n-section-json-null', {
       content: null,
@@ -732,7 +748,9 @@ describePostgres('note list summaries (PostgreSQL)', () => {
     });
     expect(byId.get('n-location-null-island-titled')).toMatchObject({
       hasLocation: true,
+      locationLabel: '公司 收货地址',
     });
+    expect(byId.get('n-location-malformed-label')?.locationLabel).toBeNull();
     expect(byId.get('n-media')!.cover).toEqual({
       id: 'm-img-a',
       type: 'IMAGE',
@@ -784,12 +802,22 @@ describePostgres('note list summaries (PostgreSQL)', () => {
         () => oldResolveShareLink(token),
       );
       const { notes } = expected as {
-        notes: Array<{ id: string; contactCount: number; canEdit: boolean }>;
+        notes: Array<{
+          id: string;
+          contactCount: number;
+          canEdit: boolean;
+          locationLabel: string | null;
+        }>;
       };
       expect(notes.length).toBeGreaterThan(0);
       // 访客视角：名片、编辑权限都不外发；来源设成不可见的副本被滤掉。
       expect(
-        notes.every((item) => !item.canEdit && item.contactCount === 0),
+        notes.every(
+          (item) =>
+            !item.canEdit &&
+            item.contactCount === 0 &&
+            item.locationLabel === null,
+        ),
       ).toBe(true);
       expect(notes.map((item) => item.id)).not.toContain('n-copy');
     }
