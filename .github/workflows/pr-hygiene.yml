@@ -52,7 +52,7 @@ jobs:
           set -euo pipefail
           files="$RUNNER_TEMP/pr-files.tsv"
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
-            --jq '.[] | [.status, .filename] | @tsv' > "$files"
+            --jq '.[] | ([.status, .filename] | @tsv), (select(.status == "renamed") | ["removed", .previous_filename] | @tsv)' > "$files"
 
           max_bytes=$((2 * 1024 * 1024))
           failed=0
@@ -83,8 +83,8 @@ jobs:
             esac
           done < "$files"
 
-          # Append-only migrations: anything but a new file under an existing
-          # migration directory rewrites history that production already applied.
+          # The query also emits the old path of a rename as a removal, so
+          # moving an applied migration out of this directory needs approval.
           if [ "$MIGRATION_REWRITE_APPROVED" != true ]; then
             while IFS=$'\t' read -r status path; do
               case "$path" in
