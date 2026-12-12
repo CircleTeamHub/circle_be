@@ -2086,14 +2086,12 @@ model Notification {
   systemAnnouncement SystemAnnouncement?     @relation(fields: [systemAnnouncementID], references: [id], onDelete: Restrict)
   fromGroupAdmission GroupAdmission?         @relation(fields: [fromGroupAdmissionID], references: [id], onDelete: NoAction, onUpdate: NoAction)
   pushOutbox         NotificationPushOutbox?
-  // deleted/read 的热点列表与徽标查询使用 migration 中的 partial indexes；
-  // Prisma schema 无法表达 WHERE 条件。
+  // deleted/read 的热点列表与徽标查询、保留期清理（只删已读或已删除的）使用
+  // migration 中的 partial indexes；Prisma schema 无法表达 WHERE 条件。
 
   @@unique([systemAnnouncementID, toUserID], map: "Notification_announcement_recipient_key")
   @@index([fromUserID, toUserID])
   @@index([toUserID])
-  // review 修复：保留期清理按裸 createdAt 截断分批删除
-  @@index([createdAt])
 }
 
 model SystemAnnouncement {
