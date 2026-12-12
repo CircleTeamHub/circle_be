@@ -279,6 +279,20 @@ describe('ChatGroupAutoMessageService', () => {
       ).resolves.toBeUndefined();
     });
 
+    it('returns early within the cooldown without locking the conversation', async () => {
+      prisma.chatGroupAutoReply.findMany.mockResolvedValue([
+        {
+          id: 'r2',
+          keyword: '地址',
+          replyText: '上海市某路 1 号',
+          lastRepliedAt: new Date(),
+        },
+      ]);
+      await service.replyToKeyword(textMessage());
+      expect(prisma.chatConversation.findUnique).not.toHaveBeenCalled();
+      expect(systemMessage.insertServerMessage).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['the owner', textMessage({ sender: { id: 'owner-1' } as never })],
       [
@@ -357,6 +371,14 @@ describe('ChatGroupAutoMessageService', () => {
         expect.objectContaining({ senderID: 'circle-owner' }),
         expect.anything(),
       );
+    });
+
+    // 回归:管理台恢复圈子让全员重新入座,不能发一条 @ 全圈的欢迎语。
+    it('stays quiet when a whole circle is reseated at once', async () => {
+      const everyone = Array.from({ length: 51 }, (_, i) => `member-${i}`);
+      await service.welcome('conv-1', everyone);
+      expect(prisma.user.findMany).not.toHaveBeenCalled();
+      expect(systemMessage.insertServerMessage).not.toHaveBeenCalled();
     });
 
     it('sends nothing without a welcome text or when only the owner joined', async () => {

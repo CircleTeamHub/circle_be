@@ -21,6 +21,9 @@ export const GROUP_AUTO_REPLY_KEYWORD_MAX_LENGTH = 20;
 export const GROUP_AUTO_REPLY_TEXT_MAX_LENGTH = 200;
 /** 同一条关键词规则两次回复的最小间隔:防止成员连发关键词把群刷屏。 */
 export const GROUP_AUTO_REPLY_COOLDOWN_MS = 30_000;
+// 一次入座超过这么多人不发欢迎语:管理台恢复圈子会让全员重新入座,不设上限就是一条
+// @ 全圈、穿透免打扰推送的消息。正常的审批/入圈一批远小于这个数。
+const GROUP_WELCOME_MAX_NEWCOMERS = 50;
 
 const KEYWORD_SOURCE_TYPES = new Set(['text', 'quote']);
 
@@ -155,7 +158,7 @@ export class ChatGroupAutoMessageService {
     const rules = await this.prisma.chatGroupAutoReply.findMany({
       where: { conversationID: message.conversationId },
       orderBy: { position: 'asc' },
-      select: { id: true, keyword: true, replyText: true },
+      select: { id: true, keyword: true, replyText: true, lastRepliedAt: true },
     });
     if (rules.length === 0) return;
     const haystack = text.toLocaleLowerCase();
@@ -163,6 +166,12 @@ export class ChatGroupAutoMessageService {
       haystack.includes(candidate.keyword.toLocaleLowerCase()),
     );
     if (!rule) return;
+    // 冷却期内直接返回，不去抢会话行锁;事务里的条件 UPDATE 仍是最终裁决。
+    if (
+      rule.lastRepliedAt &&
+      Date.now() - rule.lastRepliedAt.getTime() < GROUP_AUTO_REPLY_COOLDOWN_MS
+    )
+      return;
     const ownerId = await this.resolveSeatedOwner(message.conversationId);
     if (!ownerId || ownerId === message.sender?.id) return;
     if (this.sensitiveWords.check(rule.replyText).blocked) return;
@@ -213,7 +222,11 @@ export class ChatGroupAutoMessageService {
     const newcomerIds = [...new Set(joinedUserIds)].filter(
       (id) => id !== ownerId,
     );
-    if (newcomerIds.length === 0) return;
+    if (
+      newcomerIds.length === 0 ||
+      newcomerIds.length > GROUP_WELCOME_MAX_NEWCOMERS
+    )
+      return;
     if (this.sensitiveWords.check(welcomeText).blocked) return;
     const [users, seats] = await Promise.all([
       this.prisma.user.findMany({
