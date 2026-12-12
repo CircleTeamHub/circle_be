@@ -95,6 +95,46 @@ test('renders a video poster and keeps recordings and posterless videos as stati
   expect(load.mock.calls).toEqual([['poster']]);
 });
 
+test.each(['success', 'failure'])(
+  'limits simultaneous renders and releases the slot after %s',
+  async (outcome) => {
+    const bytes = await picture('#ff0000');
+    let completeLoad!: () => void;
+    const pendingLoad = new Promise<void>((resolve) => {
+      completeLoad = resolve;
+    });
+    const failure = new Error('object unavailable');
+    const parts = [{ type: 'media', label: '图片', key: 'photo.png' }] as const;
+    const first = renderNoteLongImage('First note', [...parts], async () => {
+      await pendingLoad;
+      if (outcome === 'failure') throw failure;
+      return bytes;
+    });
+    const settled = Promise.allSettled([first]);
+    const nextLoad = jest.fn(async () => bytes);
+
+    try {
+      await expect(
+        renderNoteLongImage('Second note', [...parts], nextLoad),
+      ).rejects.toMatchObject({ status: 503 });
+      expect(nextLoad).not.toHaveBeenCalled();
+    } finally {
+      completeLoad();
+      await settled;
+    }
+
+    const [result] = await settled;
+    if (outcome === 'failure') {
+      expect(result).toEqual({ status: 'rejected', reason: failure });
+    } else {
+      expect(result.status).toBe('fulfilled');
+    }
+    await expect(
+      renderNoteLongImage('Second note', [...parts], nextLoad),
+    ).resolves.toBeInstanceOf(Buffer);
+  },
+);
+
 test('fails instead of silently omitting an unavailable picture', async () => {
   const failure = new Error('object unavailable');
   await expect(

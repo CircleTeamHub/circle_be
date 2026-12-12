@@ -1,4 +1,7 @@
-import { PayloadTooLargeException } from '@nestjs/common';
+import {
+  PayloadTooLargeException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import sharp, { type OverlayOptions } from 'sharp';
 import { Worker } from 'node:worker_threads';
 import { NoteErrorCode } from 'src/common/app-error-codes';
@@ -13,7 +16,30 @@ const CONTENT_WIDTH = WIDTH - PADDING * 2;
 // Bounds decoded/output memory, rather than silently omitting later pictures.
 const MAX_PIXELS = 60_000_000;
 
+// A single large composite can use hundreds of MiB outside the Node heap.
+// Keep only one render active per API process, with no waiting queue.
+let renderInProgress = false;
+
 export async function renderNoteLongImage(
+  title: string,
+  parts: NoteLongImagePart[],
+  loadImage: (key: string) => Promise<Buffer>,
+): Promise<Buffer> {
+  if (renderInProgress) {
+    throw new ServiceUnavailableException(
+      'Note image export is busy. Please try again shortly.',
+    );
+  }
+
+  renderInProgress = true;
+  try {
+    return await renderImage(title, parts, loadImage);
+  } finally {
+    renderInProgress = false;
+  }
+}
+
+async function renderImage(
   title: string,
   parts: NoteLongImagePart[],
   loadImage: (key: string) => Promise<Buffer>,

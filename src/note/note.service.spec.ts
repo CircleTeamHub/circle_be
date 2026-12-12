@@ -2384,8 +2384,15 @@ describe('NoteService', () => {
       },
       { type: 'text', text: '公园\n一号路' },
     ]);
+    await jest.mocked(renderNoteLongImage).mock.calls[0][2](media[0].objectKey);
+    expect(uploadService.downloadObjectBuffer).toHaveBeenCalledWith(
+      media[0].objectKey,
+      8 * 1024 * 1024,
+      expect.any(AbortSignal),
+    );
     expect(uploadService.downloadObjectBuffer).not.toHaveBeenCalledWith(
       video.objectKey,
+      expect.anything(),
       expect.anything(),
     );
     expect(uploadService.uploadBuffer.mock.calls[0][0]).toMatchObject({
@@ -2694,6 +2701,7 @@ describe('NoteService', () => {
     expect(uploadService.downloadObjectBuffer).toHaveBeenCalledWith(
       'notes/user-1/1.png',
       8 * 1024 * 1024,
+      expect.any(AbortSignal),
     );
     expect(
       uploadService.uploadBuffer.mock.calls[0][0].body
@@ -2701,6 +2709,65 @@ describe('NoteService', () => {
         .toString('hex'),
     ).toBe('89504e470d0a1a0a');
   });
+
+  it.each([
+    { name: 'the read deadline', expired: true, errorName: 'AbortError' },
+    { name: 'an unrelated abort', expired: false, errorName: 'AbortError' },
+    { name: 'a storage failure', expired: true, errorName: 'Error' },
+  ])(
+    'handles $name during a PNG media read',
+    async ({ expired, errorName }) => {
+      prisma.note.findFirst.mockResolvedValueOnce({
+        id: 'note-png-timeout',
+        ownerID: 'user-1',
+        title: 'PNG export',
+        status: 'ACTIVE',
+        available: true,
+        groupMemberships: [],
+        media: [
+          {
+            id: 'img-1',
+            type: 'IMAGE',
+            objectKey: 'notes/user-1/1.png',
+            url: 'https://cdn.example.com/circle/notes/user-1/1.png',
+            mimeType: 'image/png',
+            size: 10,
+            sortOrder: 0,
+          },
+        ],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      const controller = new AbortController();
+      const deadline = jest
+        .spyOn(AbortSignal, 'timeout')
+        .mockReturnValueOnce(controller.signal);
+      const storageError = Object.assign(new Error('storage read failed'), {
+        name: errorName,
+      });
+      uploadService.downloadObjectBuffer.mockImplementationOnce(async () => {
+        if (expired)
+          controller.abort(new DOMException('Timed out', 'TimeoutError'));
+        throw storageError;
+      });
+
+      try {
+        const result = service.createNoteExport('user-1', 'note-png-timeout', {
+          format: 'IMAGE',
+          scope: 'ALL',
+        } as never);
+
+        if (expired && errorName === 'AbortError') {
+          await expect(result).rejects.toMatchObject({ status: 504 });
+        } else {
+          await expect(result).rejects.toBe(storageError);
+        }
+        expect(uploadService.uploadBuffer).not.toHaveBeenCalled();
+      } finally {
+        deadline.mockRestore();
+      }
+    },
+  );
 
   it('includes showcase-only media in PDF and long-image exports', async () => {
     const noteRow = {
