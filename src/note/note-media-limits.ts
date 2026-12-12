@@ -3,7 +3,7 @@
  * (circle-im src/features/notes/utils/note-media-policy.ts),这里是服务端闸门。
  */
 export const NOTE_MEDIA_TYPE_LIMITS = {
-  photos: 9,
+  photos: 20,
   videos: 5,
   verificationVideos: 5,
 } as const;

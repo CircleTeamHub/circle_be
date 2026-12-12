@@ -9,9 +9,9 @@ const image = (key: string) => ({ type: 'IMAGE', objectKey: key });
 const video = (key: string) => ({ type: 'VIDEO', objectKey: key });
 
 describe('note media type limits', () => {
-  it('caps a note at 9 photos, 5 videos and 5 verification videos', () => {
+  it('caps a note at 20 photos, 5 videos and 5 verification videos', () => {
     expect(NOTE_MEDIA_TYPE_LIMITS).toEqual({
-      photos: 9,
+      photos: 20,
       videos: 5,
       verificationVideos: 5,
     });
@@ -70,14 +70,14 @@ describe('note media type limits', () => {
   it('flags the first type that goes over its limit on a new note', () => {
     expect(
       findExceededNoteMediaType({
-        photos: 9,
+        photos: 20,
         videos: 5,
         verificationVideos: 5,
       }),
     ).toBeNull();
     expect(
       findExceededNoteMediaType({
-        photos: 10,
+        photos: 21,
         videos: 0,
         verificationVideos: 0,
       }),
@@ -99,14 +99,14 @@ describe('note media type limits', () => {
   });
 
   it('lets an older note keep what it already has over the limit, but not add more', () => {
-    const before = { photos: 12, videos: 7, verificationVideos: 0 };
+    const before = { photos: 22, videos: 7, verificationVideos: 0 };
     // 原样保存、删掉几张都放行。
     expect(findExceededNoteMediaType(before, before)).toBeNull();
     expect(
-      findExceededNoteMediaType({ ...before, photos: 11, videos: 6 }, before),
+      findExceededNoteMediaType({ ...before, photos: 21, videos: 6 }, before),
     ).toBeNull();
     // 再加就拦。
-    expect(findExceededNoteMediaType({ ...before, photos: 13 }, before)).toBe(
+    expect(findExceededNoteMediaType({ ...before, photos: 23 }, before)).toBe(
       'photos',
     );
     // 原来没超的那一类照常按上限算。

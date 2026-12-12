@@ -6290,7 +6290,7 @@ describe('NoteService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  describe('per-type media limits (9 photos / 5 videos / 5 verification videos)', () => {
+  describe('per-type media limits (20 photos / 5 videos / 5 verification videos)', () => {
     const photo = (index: number) => ({
       type: 'IMAGE' as const,
       objectKey: `notes/user-1/p${index}.jpg`,
@@ -6305,11 +6305,11 @@ describe('NoteService', () => {
     });
     const range = (count: number) => Array.from({ length: count }, (_, i) => i);
 
-    it('createNote rejects a tenth photo before writing anything', async () => {
+    it('createNote rejects a 21st photo before writing anything', async () => {
       const rejection = await service
         .createNote('user-1', {
-          title: '十张照片',
-          media: range(10).map(photo),
+          title: '二十一张照片',
+          media: range(21).map(photo),
         } as any)
         .catch((error: unknown) => error);
 
