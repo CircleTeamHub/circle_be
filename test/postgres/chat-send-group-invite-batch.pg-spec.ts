@@ -75,6 +75,7 @@ describePostgres('group invite and create-group batching', () => {
       {} as never,
       {} as never,
       {} as never,
+      { welcome: async () => undefined } as never,
     );
     jest.spyOn(admissions, 'flush').mockResolvedValue(undefined as never);
   });

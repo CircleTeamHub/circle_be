@@ -43,6 +43,7 @@ describe('ChatController.createGroupConversation', () => {
       {} as never,
       {} as never,
       passthroughIdempotency() as never,
+      {} as never,
     );
     await expect(
       controller.createGroupConversation(
@@ -68,6 +69,7 @@ describe('ChatController.createGroupConversation', () => {
       {} as never,
       {} as never,
       idempotency as never,
+      {} as never,
     );
     const body = { name: 'Group', memberIds: ['friend-1'] };
 
@@ -131,6 +133,7 @@ describe('ChatController.listConversations', () => {
       {} as never,
       {} as never,
       passthroughIdempotency() as never,
+      {} as never,
     );
     const res = { setHeader: jest.fn() };
     return { chatService, controller, res };

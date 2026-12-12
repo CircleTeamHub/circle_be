@@ -45,6 +45,7 @@ import { ChatBroadcastService } from './chat-broadcast.service';
 import { ChatPushService } from './chat-push.service';
 import { ChatSupportRechargeProcessor } from './chat-support-recharge.processor';
 import { ChatDirectAutoReplyProcessor } from './chat-direct-auto-reply.processor';
+import { ChatGroupAutoMessageService } from './chat-group-auto-message.service';
 import { ChatService, type EnqueuedSendJobs } from './chat.service';
 import {
   resolveWsMaxConnections,
@@ -285,6 +286,7 @@ export class ChatGateway implements OnModuleDestroy {
     private readonly presence: ChatPresenceRegistry,
     private readonly supportRecharge: ChatSupportRechargeProcessor,
     private readonly directAutoReply: ChatDirectAutoReplyProcessor,
+    private readonly groupAutoMessages: ChatGroupAutoMessageService,
   ) {
     this.admission = new SocketAdmission(
       resolveWsMaxConnections(configService.get('WS_MAX_CONNECTIONS')),
@@ -1518,6 +1520,16 @@ export class ChatGateway implements OnModuleDestroy {
             } (${error instanceof Error ? error.name : 'unknown error'})`,
           );
         }
+        // 群关键词自动回复:在原消息广播之后再发,回复排在它后面。礼貌消息,丢了不补。
+        void this.groupAutoMessages
+          .replyToKeyword(result.message)
+          .catch((error: unknown) =>
+            this.logger.warn({
+              event: 'group_auto_reply_failed',
+              category: 'PROCESSING_FAILED',
+              errorName: error instanceof Error ? error.name : 'unknown error',
+            }),
+          );
       }
       this.kickSendJobs(result.message.id, result.enqueuedJobs);
     } catch (error) {

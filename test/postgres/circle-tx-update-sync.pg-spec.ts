@@ -95,6 +95,7 @@ describePostgres(
         groupEvents as never,
         {} as never,
         membershipNoticesMock as never,
+        { welcome: async () => undefined } as never,
       );
       circles = new CircleService(
         t.prisma as never,

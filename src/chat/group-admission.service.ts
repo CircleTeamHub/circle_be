@@ -18,6 +18,7 @@ import { NotificationService } from 'src/notification/notification.service';
 import { ChatService } from './chat.service';
 import { ChatBroadcastService } from './chat-broadcast.service';
 import { ChatSystemMessageService } from './chat-system-message.service';
+import { ChatGroupAutoMessageService } from './chat-group-auto-message.service';
 import { lockUserRelationshipState } from 'src/utils/user-relationship-lock';
 import { withDatabaseWorkBudget } from 'src/utils/database-work-budget';
 import { normalizeUserIdAlias } from 'src/user/user-id-alias';
@@ -58,6 +59,7 @@ export class GroupAdmissionService {
     private readonly broadcast: ChatBroadcastService,
     private readonly messages: ChatSystemMessageService,
     private readonly notifications: NotificationService,
+    private readonly autoMessages: ChatGroupAutoMessageService,
   ) {}
 
   private async lock(tx: Tx, id: string): Promise<Group> {
@@ -1112,7 +1114,11 @@ export class GroupAdmissionService {
         take: 50,
         include: { admission: true },
       });
+      // 这一轮入座成功的人按群归拢,提交之后每个群发一条欢迎语(一次拉多人只 @ 一次)。
+      const welcomed = new Map<string, string[]>();
       for (const job of jobs) {
+        // 在事务回调里赋值;写成 as 免得 TS 把它收窄成 null。
+        let seatedNewcomer = null as string | null;
         try {
           await withDatabaseWorkBudget(this.prisma, () =>
             this.prisma.$transaction(
@@ -1217,6 +1223,7 @@ export class GroupAdmissionService {
                     },
                   });
                   if (seat && !seat.leftAt) {
+                    seatedNewcomer = a.applicantID;
                     await this.broadcast.joinUserToConversation(
                       a.applicantID,
                       a.conversationID,
@@ -1261,6 +1268,13 @@ export class GroupAdmissionService {
               { timeout: 60_000 },
             ),
           );
+          if (seatedNewcomer) {
+            const conversationId = job.admission.conversationID;
+            welcomed.set(conversationId, [
+              ...(welcomed.get(conversationId) ?? []),
+              seatedNewcomer,
+            ]);
+          }
         } catch {
           // 失败被改写成重试计数后这一轮照常返回：不报的话记成成功，一直
           // 投递失败时 CronJobFailing 打不中。
@@ -1290,6 +1304,14 @@ export class GroupAdmissionService {
             },
           });
         }
+      }
+      for (const [conversationId, userIds] of welcomed) {
+        // 欢迎语是礼貌消息:失败只记一笔,不进投递重试(入座通知已经送达)。
+        await this.autoMessages
+          .welcome(conversationId, userIds)
+          .catch(() =>
+            this.logger.warn({ event: 'group_welcome_failed', conversationId }),
+          );
       }
     } finally {
       this.delivering = false;

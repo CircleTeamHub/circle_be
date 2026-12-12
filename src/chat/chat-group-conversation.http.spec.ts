@@ -16,6 +16,7 @@ import { AppAudienceGuard } from 'src/guards/app-audience.guard';
 import { JwtGuard } from 'src/guards/jwt.guard';
 import { ChatGroupAdminService } from './chat-group-admin.service';
 import { ChatGroupEventService } from './chat-group-event.service';
+import { ChatGroupAutoMessageService } from './chat-group-auto-message.service';
 import { ChatGroupSettingsService } from './chat-group-settings.service';
 import { ChatClearRequestService } from './chat-clear-request.service';
 import { IdempotencyService } from 'src/idempotency/idempotency.service';
@@ -89,6 +90,7 @@ describe('POST /chat/conversations/group HTTP pipeline', () => {
         { provide: ChatGroupEventService, useValue: {} },
         { provide: ChatGroupSettingsService, useValue: {} },
         { provide: ChatClearRequestService, useValue: {} },
+        { provide: ChatGroupAutoMessageService, useValue: {} },
         IdempotencyService,
         { provide: RedisService, useValue: memoryRedis },
       ],

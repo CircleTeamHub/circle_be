@@ -73,6 +73,7 @@ describePostgres('group admission delivery across two instances', () => {
       {} as any,
       {} as any,
       { deliverGroupAdmissionNotification: deliver } as any,
+      { welcome: async () => undefined } as any,
     );
   }
 
