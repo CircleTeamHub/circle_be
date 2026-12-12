@@ -189,8 +189,9 @@ jobs:
             grafana/alloy:v1.19.2 validate \
             --stability.level=experimental /etc/alloy/config.alloy
 
+      # Same command as `npm run check` locally (AGENTS.md).
       - name: Lint
-        run: npx eslint "{src,apps,libs,test}/**/*.ts"
+        run: npm run lint:ci
 
       # Single test pass: `test:cov` runs the same Jest suite and enforces the
       # coverage thresholds, so a separate `npm test` step just ran everything

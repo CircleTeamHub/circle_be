@@ -1535,6 +1535,9 @@ export class CirclePlazaService {
 
     const result = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended('like-counter-reconciliation', 0))`;
+      // 作者可以一人一人地点赞（报名列表每行一个大拇指），总额度仍是 3 人。锁住这条
+      // 动态再数已有的认可：两下连点不会都看到「还剩 1 个名额」而一起写进去。
+      await tx.$queryRaw`SELECT id FROM "CirclePost" WHERE id = ${postId} FOR UPDATE`;
       const post = await tx.circlePost.findFirst({
         where: {
           id: postId,
@@ -1545,6 +1548,7 @@ export class CirclePlazaService {
           id: true,
           authorID: true,
           circleID: true,
+          collaborationRecognizedAt: true,
           circleLinks: { select: { circleID: true } },
         },
       });
@@ -1552,6 +1556,12 @@ export class CirclePlazaService {
         throw new NotFoundException({
           message: 'Post not found',
           errorCode: PlazaErrorCode.PostNotFound,
+        });
+      }
+      if (post.collaborationRecognizedAt) {
+        throw new BadRequestException({
+          message: 'Collaboration recognition has already been submitted',
+          errorCode: PlazaErrorCode.RecognizeAlready,
         });
       }
       // 认定资格：报名者仍是该动态「所属任一圈子」的 ACTIVE 成员即可（M2M）。
@@ -1619,18 +1629,26 @@ export class CirclePlazaService {
         });
       }
 
-      const claimed = await tx.circlePost.updateMany({
-        where: {
-          id: postId,
-          authorID: authorId,
-          collaborationRecognizedAt: null,
-        },
-        data: { collaborationRecognizedAt: new Date() },
+      // 已撤销的记录也占着 (circlePostID, recipientID) 唯一键：同一人在这条动态上只能被点一次。
+      const existing = await tx.collaborationRecognition.findMany({
+        where: { circlePostID: postId },
+        select: { recipientID: true, revokedAt: true },
       });
-      if (claimed.count !== 1) {
+      if (
+        existing.some((row) => uniqueRecipientIds.includes(row.recipientID))
+      ) {
         throw new BadRequestException({
           message: 'Collaboration recognition has already been submitted',
           errorCode: PlazaErrorCode.RecognizeAlready,
+        });
+      }
+      const recognizedTotal =
+        existing.filter((row) => row.revokedAt === null).length +
+        uniqueRecipientIds.length;
+      if (recognizedTotal > MAX_COLLABORATION_RECOGNITIONS_PER_POST) {
+        throw new BadRequestException({
+          message: 'Select at most three collaborators',
+          errorCode: PlazaErrorCode.RecognizeMaxThree,
         });
       }
 
@@ -1641,6 +1659,27 @@ export class CirclePlazaService {
           circlePostID: postId,
         })),
       });
+
+      // 名额用完才收口：点满 3 人，或者再没有能点的人（报名者都点过了，或剩下的已退圈 /
+      // 与作者有拉黑关系，点了也会被拒）。收口后这条已结束的动态离开「报名管理」、红点不再
+      // 算它、recognitionOpen 变 false；没用完之前作者还能回来接着点。
+      if (
+        recognizedTotal >= MAX_COLLABORATION_RECOGNITIONS_PER_POST ||
+        !(await this.hasRecognizableSignerLeft(tx, {
+          postId,
+          authorId,
+          postCircleIds,
+          excludedIds: [
+            ...existing.map((row) => row.recipientID),
+            ...uniqueRecipientIds,
+          ],
+        }))
+      ) {
+        await tx.circlePost.update({
+          where: { id: postId },
+          data: { collaborationRecognizedAt: new Date() },
+        });
+      }
 
       const likedOn = likedOnToday();
       const existingLikes = await tx.userLike.findMany({
@@ -1716,6 +1755,49 @@ export class CirclePlazaService {
     }
 
     return result;
+  }
+
+  /** 这条动态上还有没有能被认可的报名者：没点过、仍是圈内 ACTIVE 成员、与作者无拉黑关系。 */
+  private async hasRecognizableSignerLeft(
+    tx: Prisma.TransactionClient,
+    params: {
+      postId: string;
+      authorId: string;
+      postCircleIds: string[];
+      excludedIds: string[];
+    },
+  ): Promise<boolean> {
+    const { postId, authorId, postCircleIds, excludedIds } = params;
+    const pending = await tx.circlePostSignup.findMany({
+      where: {
+        postID: postId,
+        userID: { notIn: [...excludedIds, authorId] },
+      },
+      select: { userID: true },
+    });
+    if (pending.length === 0) return false;
+    const pendingIds = pending.map((row) => row.userID);
+    const members = await tx.circleMember.findMany({
+      where: {
+        circleID: { in: postCircleIds },
+        status: 'ACTIVE',
+        userID: { in: pendingIds },
+      },
+      select: { userID: true },
+    });
+    const blocks = await tx.block.findMany({
+      where: {
+        OR: [
+          { blockerID: authorId, blockedID: { in: pendingIds } },
+          { blockerID: { in: pendingIds }, blockedID: authorId },
+        ],
+      },
+      select: { blockerID: true, blockedID: true },
+    });
+    const blocked = new Set(
+      blocks.flatMap((row) => [row.blockerID, row.blockedID]),
+    );
+    return members.some((row) => !blocked.has(row.userID));
   }
 
   /**

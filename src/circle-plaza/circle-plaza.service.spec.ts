@@ -2343,16 +2343,15 @@ describe('CirclePlazaService', () => {
         circleID: 'circle-1',
         circleLinks: [{ circleID: 'circle-1' }],
       });
-      prisma.circlePostSignup.findMany.mockResolvedValue([
-        { userID: 'user-2' },
-        { userID: 'user-3' },
-      ]);
+      prisma.circlePostSignup.findMany
+        .mockResolvedValueOnce([{ userID: 'user-2' }, { userID: 'user-3' }])
+        // 收口检查：除了刚点的两人，没有别的报名者了。
+        .mockResolvedValueOnce([]);
       prisma.circleMember.findMany.mockResolvedValue([
         { userID: 'user-2' },
         { userID: 'user-3' },
       ]);
       prisma.block.findFirst.mockResolvedValue(null);
-      prisma.circlePost.updateMany.mockResolvedValue({ count: 1 });
       prisma.collaborationRecognition.createMany.mockResolvedValue({
         count: 2,
       });
@@ -2384,9 +2383,14 @@ describe('CirclePlazaService', () => {
           id: true,
           authorID: true,
           circleID: true,
+          collaborationRecognizedAt: true,
           circleLinks: { select: { circleID: true } },
         },
       });
+      // 先锁住这条动态再数名额。
+      expect(prisma.$queryRaw.mock.calls[0][0].join('?')).toContain(
+        'FOR UPDATE',
+      );
       expect(prisma.circleMember.findMany).toHaveBeenCalledWith({
         where: {
           circleID: { in: ['circle-1'] },
@@ -2395,13 +2399,9 @@ describe('CirclePlazaService', () => {
         },
         select: { userID: true },
       });
-      expect(prisma.circlePostSignup.count).not.toHaveBeenCalled();
-      expect(prisma.circlePost.updateMany).toHaveBeenCalledWith({
-        where: {
-          id: 'post-1',
-          authorID: 'author-1',
-          collaborationRecognizedAt: null,
-        },
+      // 报名的两个人都点过了：名额收口，这条动态离开报名管理。
+      expect(prisma.circlePost.update).toHaveBeenCalledWith({
+        where: { id: 'post-1' },
         data: { collaborationRecognizedAt: expect.any(Date) },
       });
       expect(prisma.collaborationRecognition.createMany).toHaveBeenCalledWith({
@@ -2546,35 +2546,168 @@ describe('CirclePlazaService', () => {
           'user-9',
         ]),
       ).rejects.toThrow(BadRequestException);
-      expect(prisma.circlePost.updateMany).not.toHaveBeenCalled();
       expect(prisma.collaborationRecognition.createMany).not.toHaveBeenCalled();
     });
 
-    it('rejects duplicate collaboration recognition submission for the same post', async () => {
-      prisma.circlePost.findFirst.mockResolvedValue({
-        id: 'post-1',
-        authorID: 'author-1',
-        circleID: 'circle-1',
+    describe('one like at a time from the signup list', () => {
+      // 拒绝类用例走不到收口检查，排队的 Once 值不能漏给后面的用例。
+      afterEach(() => {
+        prisma.circlePostSignup.findMany.mockReset();
+        prisma.circleMember.findMany.mockReset();
+        prisma.block.findMany.mockReset();
       });
-      prisma.circlePostSignup.count.mockResolvedValue(3);
-      prisma.circlePostSignup.findMany.mockResolvedValue([
-        { userID: 'user-2' },
-        { userID: 'user-3' },
-      ]);
-      prisma.circleMember.findMany.mockResolvedValue([
-        { userID: 'user-2' },
-        { userID: 'user-3' },
-      ]);
-      prisma.block.findFirst.mockResolvedValue(null);
-      prisma.circlePost.updateMany.mockResolvedValue({ count: 0 });
 
-      await expect(
-        service.recognizePostCollaborators('author-1', 'post-1', [
-          'user-2',
+      // pending：收口检查时还没点过的报名者；pendingMembers：其中仍是 ACTIVE 成员的。
+      const eligible = (
+        ids: string[],
+        pending: string[] = ['user-9'],
+        pendingMembers: string[] = pending,
+      ) => {
+        prisma.circlePost.findFirst.mockResolvedValue({
+          id: 'post-1',
+          authorID: 'author-1',
+          circleID: 'circle-1',
+          collaborationRecognizedAt: null,
+        });
+        prisma.circlePostSignup.findMany
+          .mockResolvedValueOnce(ids.map((userID) => ({ userID })))
+          .mockResolvedValueOnce(pending.map((userID) => ({ userID })));
+        prisma.circleMember.findMany
+          .mockResolvedValueOnce(ids.map((userID) => ({ userID })))
+          .mockResolvedValueOnce(pendingMembers.map((userID) => ({ userID })));
+        prisma.block.findFirst.mockResolvedValue(null);
+        prisma.block.findMany.mockResolvedValue([]);
+        prisma.collaborationRecognition.createMany.mockResolvedValue({
+          count: ids.length,
+        });
+      };
+
+      it('records a single like and keeps the post open while slots remain', async () => {
+        eligible(['user-3']);
+        prisma.collaborationRecognition.findMany.mockResolvedValue([
+          { recipientID: 'user-2', revokedAt: null },
+        ]);
+
+        await expect(
+          service.recognizePostCollaborators('author-1', 'post-1', ['user-3']),
+        ).resolves.toEqual({ count: 1, recognizedUserIds: ['user-3'] });
+        expect(prisma.collaborationRecognition.createMany).toHaveBeenCalledWith(
+          {
+            data: [
+              {
+                recipientID: 'user-3',
+                recognizerID: 'author-1',
+                circlePostID: 'post-1',
+              },
+            ],
+          },
+        );
+        // 2 of 3 used and more people signed up: the author can come back for the third.
+        expect(prisma.circlePost.update).not.toHaveBeenCalled();
+      });
+
+      it('closes the post once the third like lands', async () => {
+        eligible(['user-4']);
+        prisma.collaborationRecognition.findMany.mockResolvedValue([
+          { recipientID: 'user-2', revokedAt: null },
+          { recipientID: 'user-3', revokedAt: null },
+        ]);
+
+        await service.recognizePostCollaborators('author-1', 'post-1', [
+          'user-4',
+        ]);
+        expect(prisma.circlePost.update).toHaveBeenCalledWith({
+          where: { id: 'post-1' },
+          data: { collaborationRecognizedAt: expect.any(Date) },
+        });
+      });
+
+      it('closes the post when nobody left can still be liked', async () => {
+        // 还剩一个报名者没点，但他已经退圈：点了也会被拒，不能让这条动态永远挂着。
+        eligible(['user-3'], ['user-9'], []);
+        prisma.collaborationRecognition.findMany.mockResolvedValue([]);
+
+        await service.recognizePostCollaborators('author-1', 'post-1', [
           'user-3',
-        ]),
-      ).rejects.toThrow(BadRequestException);
-      expect(prisma.collaborationRecognition.createMany).not.toHaveBeenCalled();
+        ]);
+        expect(prisma.circlePostSignup.findMany).toHaveBeenLastCalledWith({
+          where: {
+            postID: 'post-1',
+            userID: { notIn: ['user-3', 'author-1'] },
+          },
+          select: { userID: true },
+        });
+        expect(prisma.circlePost.update).toHaveBeenCalledWith({
+          where: { id: 'post-1' },
+          data: { collaborationRecognizedAt: expect.any(Date) },
+        });
+      });
+
+      it('closes the post when the only one left is blocked with the author', async () => {
+        eligible(['user-3'], ['user-9']);
+        prisma.block.findMany.mockResolvedValue([
+          { blockerID: 'user-9', blockedID: 'author-1' },
+        ]);
+        prisma.collaborationRecognition.findMany.mockResolvedValue([]);
+
+        await service.recognizePostCollaborators('author-1', 'post-1', [
+          'user-3',
+        ]);
+        expect(prisma.circlePost.update).toHaveBeenCalled();
+      });
+
+      it('rejects liking the same person twice', async () => {
+        eligible(['user-2']);
+        prisma.collaborationRecognition.findMany.mockResolvedValue([
+          { recipientID: 'user-2', revokedAt: null },
+        ]);
+
+        await expect(
+          service.recognizePostCollaborators('author-1', 'post-1', ['user-2']),
+        ).rejects.toMatchObject({
+          response: { errorCode: 'PLAZA_RECOGNIZE_ALREADY' },
+        });
+        expect(
+          prisma.collaborationRecognition.createMany,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('rejects a like that would go past three across submissions', async () => {
+        eligible(['user-5', 'user-6']);
+        prisma.collaborationRecognition.findMany.mockResolvedValue([
+          { recipientID: 'user-2', revokedAt: null },
+          { recipientID: 'user-3', revokedAt: null },
+        ]);
+
+        await expect(
+          service.recognizePostCollaborators('author-1', 'post-1', [
+            'user-5',
+            'user-6',
+          ]),
+        ).rejects.toMatchObject({
+          response: { errorCode: 'PLAZA_RECOGNIZE_MAX_THREE' },
+        });
+        expect(
+          prisma.collaborationRecognition.createMany,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('rejects once the post has been closed', async () => {
+        eligible(['user-2']);
+        prisma.circlePost.findFirst.mockResolvedValue({
+          id: 'post-1',
+          authorID: 'author-1',
+          circleID: 'circle-1',
+          collaborationRecognizedAt: new Date(),
+        });
+
+        await expect(
+          service.recognizePostCollaborators('author-1', 'post-1', ['user-2']),
+        ).rejects.toThrow(BadRequestException);
+        expect(
+          prisma.collaborationRecognition.createMany,
+        ).not.toHaveBeenCalled();
+      });
     });
 
     it('rejects recognition for a signed-up user who is no longer an active circle member', async () => {
@@ -2598,7 +2731,6 @@ describe('CirclePlazaService', () => {
           'user-3',
         ]),
       ).rejects.toThrow(BadRequestException);
-      expect(prisma.circlePost.updateMany).not.toHaveBeenCalled();
       expect(prisma.collaborationRecognition.createMany).not.toHaveBeenCalled();
     });
 
@@ -2625,7 +2757,6 @@ describe('CirclePlazaService', () => {
           'user-3',
         ]),
       ).rejects.toThrow(ForbiddenException);
-      expect(prisma.circlePost.updateMany).not.toHaveBeenCalled();
       expect(prisma.collaborationRecognition.createMany).not.toHaveBeenCalled();
     });
 
@@ -2686,7 +2817,7 @@ describe('CirclePlazaService', () => {
       const result = await service.sweepExpiredPosts(now);
 
       expect(result).toEqual({ count: 0 });
-      expect(prisma.circlePost.updateMany).not.toHaveBeenCalled();
+      expect(prisma.collaborationRecognition.createMany).not.toHaveBeenCalled();
       expect(
         notificationService.createCirclePostAutoEndedNotification,
       ).not.toHaveBeenCalled();
@@ -2965,7 +3096,7 @@ describe('CirclePlazaService', () => {
       await expect(service.deletePost('author-1', 'post-1')).rejects.toThrow(
         ForbiddenException,
       );
-      expect(prisma.circlePost.updateMany).not.toHaveBeenCalled();
+      expect(prisma.collaborationRecognition.createMany).not.toHaveBeenCalled();
     });
   });
 
