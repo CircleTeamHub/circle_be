@@ -27,9 +27,11 @@ const MAX_TABLE_SWEEP_DURATION_MS = 15_000;
  * 没看过的通知不能被系统替他清掉）。代价是未读数可能长期不归零，由用户自己
  * 点开或「全部已读」来清。
  * review 修复：不再单发全表 deleteMany —— 成熟表上那是一次顺序扫描 + 一个
- * 巨型删除事务（锁与 WAL 都不友好）。改为 createdAt 索引（见
- * 20260721170000_retention_createdat_indexes）+ 每批 1000 行的短事务删除，
- * 批间退让；本轮删不完由后续 cron 接力（保留期是天级语义，无需一次清完）。
+ * 巨型删除事务（锁与 WAL 都不友好）。改为按 createdAt 走索引 + 每批 1000 行的
+ * 短事务删除，批间退让；本轮删不完由后续 cron 接力（保留期是天级语义，无需一次清完）。
+ * 通知走只收可清理行的部分索引（20261212000000_notification_retention_prunable_index），
+ * 否则永不删的未读老通知会让每批都先扫过它们 —— 改下面的读/删条件要同步改索引谓词。
+ * FriendActivity 走 20260721170000_retention_createdat_indexes 的裸 createdAt 索引。
  */
 @Injectable()
 export class NotificationRetentionCleanup {
