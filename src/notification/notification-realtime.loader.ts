@@ -116,7 +116,12 @@ export async function loadNotificationRealtimeRows<
   const posts = await loadById(referencedIds(rows, 'fromCirclePostID'), (ids) =>
     db.circlePost.findMany({
       where: { id: { in: ids } },
-      select: { id: true, content: true, images: true },
+      select: {
+        id: true,
+        content: true,
+        images: true,
+        circle: { select: { name: true } },
+      },
     }),
   );
   const invitations = await loadById(

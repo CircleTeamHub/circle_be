@@ -416,9 +416,8 @@ describePostgres('group invite and create-group batching', () => {
   });
 
   describe('createGroupConversation', () => {
-    it('seats the first 29 picks, then only opted-in friends, with matching admission, delivery, and audit rows', async () => {
-      // Owner + u000..u028 make 30. Past that, u030 opted into direct joining
-      // and is seated; u029 declined it and is invited.
+    it('seats all picked friends at creation, with matching admission, delivery, and audit rows', async () => {
+      // Creation seats both friends past 30 regardless of the old setting.
       const members = invitees.slice(0, 31);
       await live.prisma.userPrivacySetting.createMany({
         data: [
@@ -426,12 +425,11 @@ describePostgres('group invite and create-group batching', () => {
           { userID: 'u030', allowFriendGroupDirectJoin: true },
         ],
       });
-      const direct = members.filter((id) => id !== 'u029');
       await chat.createGroupConversation('owner', {
         name: '新群',
         memberIds: members,
       });
-      expect(await activeSeats()).toEqual(['owner', ...direct]);
+      expect(await activeSeats()).toEqual(['owner', ...members]);
       const admissions = await live.prisma.groupAdmission.findMany({
         orderBy: { applicantID: 'asc' },
         include: { deliveries: true },
@@ -443,15 +441,16 @@ describePostgres('group invite and create-group batching', () => {
           events: a.deliveries.map((d) => d.event),
         })),
       ).toEqual(
-        members.map((applicantID) => {
-          const status = direct.includes(applicantID) ? 'JOINED' : 'INVITED';
-          return { applicantID, status, events: [status] };
-        }),
+        members.map((applicantID) => ({
+          applicantID,
+          status: 'JOINED',
+          events: ['JOINED'],
+        })),
       );
-      const invited = admissions.find((a) => a.applicantID === 'u029')!;
-      expect(admissions[0].acceptedAt).toBeInstanceOf(Date);
-      expect(admissions[0].decidedByID).toBe('owner');
-      expect(invited.acceptedAt).toBeNull();
+      for (const admission of admissions) {
+        expect(admission.acceptedAt).toBeInstanceOf(Date);
+        expect(admission.decidedByID).toBe('owner');
+      }
       expect(
         (
           await live.prisma.chatGroupEvent.findMany({
@@ -459,7 +458,7 @@ describePostgres('group invite and create-group batching', () => {
           })
         ).map((event) => ({ ...event, targetIDs: [...event.targetIDs] })),
       ).toEqual([
-        { kind: 'member-joined', actorID: 'owner', targetIDs: direct },
+        { kind: 'member-joined', actorID: 'owner', targetIDs: members },
       ]);
     });
 
@@ -497,16 +496,15 @@ describePostgres('group invite and create-group batching', () => {
       const rows = await admissionRows();
       expect(rows).toHaveLength(60);
       expect(rows.map((row) => row.applicantID)).toEqual(members);
-      // The first 29 picks fill the group to 30; nobody here opted in past it.
-      rows.forEach((row, index) => {
+      rows.forEach((row) => {
         expect(row).toMatchObject({
-          status: index < 29 ? 'JOINED' : 'INVITED',
+          status: 'JOINED',
           kind: 'INVITE',
           inviterID: 'owner',
           deliveries: 1,
         });
       });
-      expect(await activeSeats()).toEqual(['owner', ...members.slice(0, 29)]);
+      expect(await activeSeats()).toEqual(['owner', ...members]);
 
       const tx = transactionOf(live.statements, (sql) =>
         /INSERT INTO "[^"]+"\."ChatConversation"/.test(sql),

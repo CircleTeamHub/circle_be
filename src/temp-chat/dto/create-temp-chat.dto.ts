@@ -10,7 +10,7 @@ import {
 } from 'class-validator';
 
 export class CreateTempChatDto {
-  @ApiPropertyOptional({ minLength: 1, maxLength: 30, default: '临时聊天' })
+  @ApiPropertyOptional({ minLength: 1, maxLength: 30, default: '坐席聊天' })
   @IsOptional()
   @IsString()
   @MinLength(1)

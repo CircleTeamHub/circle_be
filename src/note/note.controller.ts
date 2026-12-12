@@ -516,6 +516,7 @@ export class NoteController {
       req.user.userId,
       id,
       dto.sections,
+      dto.mediaTypes,
     );
   }
 

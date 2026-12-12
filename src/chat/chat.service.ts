@@ -30,7 +30,6 @@ import {
 import { loadSeatAliases, type SeatRef, seatKey } from './chat-seat-alias';
 import {
   circleGroupRole,
-  GROUP_DIRECT_JOIN_MAX_MEMBERS,
   type GroupRole,
   isGroupManager,
   isSeatSilenced,
@@ -2161,18 +2160,11 @@ export class ChatService {
     }
     const conversation = await this.prisma.$transaction(async (tx) => {
       await lockUserRelationshipState(tx, [userId, ...memberIds]);
-      const optedIn = new Set(
-        await this.assertInviteTargetsAllowed(tx, userId, memberIds),
-      );
-      // The owner holds one seat, so the first picks (in selection order) fill
-      // the group up to GROUP_DIRECT_JOIN_MAX_MEMBERS without a consent step.
-      // Past that, only friends who opted into direct joining are seated; the
-      // rest get an invitation to accept.
-      const directMemberIds = memberIds.filter(
-        (id, index) =>
-          index < GROUP_DIRECT_JOIN_MAX_MEMBERS - 1 || optedIn.has(id),
-      );
-      const directMembers = new Set(directMemberIds);
+      await this.assertInviteTargetsAllowed(tx, userId, memberIds);
+      // 好友建群一律直接入群,不论人数(11.16 测试清单:原来超过 30 人后只有开了
+      // 「好友拉我进群直接加入」的人直接进,其余要先同意;产品要求取消这个开关)。
+      // 能不能被拉进群仍由上面的好友/拉黑/群邀请权限把关。
+      const directMemberIds = memberIds;
       const activeCount = await tx.user.count({
         where: { id: { in: memberIds }, status: 'ACTIVE' },
       });
@@ -2207,10 +2199,9 @@ export class ChatService {
           applicantID,
           inviterID: userId,
           kind: 'INVITE',
-          status: directMembers.has(applicantID) ? 'JOINED' : 'INVITED',
-          ...(directMembers.has(applicantID)
-            ? { acceptedAt, decidedByID: userId }
-            : {}),
+          status: 'JOINED',
+          acceptedAt,
+          decidedByID: userId,
           expiresAt,
         })),
         select: { id: true, applicantID: true, status: true },
@@ -2571,14 +2562,13 @@ export class ChatService {
 
   /**
    * 建群授权边界:目标是未拉黑的好友,且其群邀请隐私允许当前关系。
-   * 返回明确同意建群时直接入群的好友;邀请权限本身不代表免确认。
    * 调用方必须先拿 call-user 关系锁,这样好友/隐私切换不能在检查与落座之间穿插。
    */
   private async assertInviteTargetsAllowed(
     tx: Prisma.TransactionClient,
     userId: string,
     memberIds: string[],
-  ): Promise<string[]> {
+  ): Promise<void> {
     const [rows, privacyRows, blocked] = await Promise.all([
       tx.friend.findMany({
         where: {
@@ -2595,7 +2585,6 @@ export class ChatService {
         select: {
           userID: true,
           groupInvitePermission: true,
-          allowFriendGroupDirectJoin: true,
         },
       }),
       tx.block.findFirst({
@@ -2637,9 +2626,6 @@ export class ChatService {
         errorCode: GroupErrorCode.InviteNotAllowed,
       });
     }
-    return privacyRows
-      .filter((row) => row.allowFriendGroupDirectJoin === true)
-      .map((row) => row.userID);
   }
 
   /** 座位落库后入房 + 个人事件(与圈子同步/单聊同一套广播语义;尽力而为)。 */
@@ -4088,7 +4074,7 @@ export class ChatService {
       room?.status === 'ACTIVE' && room.expiresAt.getTime() > Date.now();
     if (!active) {
       throw new ForbiddenException({
-        message: '临时聊天已结束',
+        message: '坐席聊天已结束',
         errorCode: ChatErrorCode.ConversationNotFound,
       });
     }
@@ -4164,7 +4150,7 @@ export class ChatService {
         room?.status === 'ACTIVE' && room.expiresAt.getTime() > Date.now();
       if (!active) {
         throw new ForbiddenException({
-          message: '临时聊天已结束',
+          message: '坐席聊天已结束',
           errorCode: ChatErrorCode.ConversationNotFound,
         });
       }
@@ -5131,7 +5117,7 @@ export class ChatService {
     );
     if (conversation.type === 'TEMP')
       throw new BadRequestException({
-        message: '临时聊天不支持阅后即焚',
+        message: '坐席聊天不支持阅后即焚',
         errorCode: ChatErrorCode.InvalidPayload,
       });
     await this.assertDirectMutationAllowed(conversation, userId);

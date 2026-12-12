@@ -1688,7 +1688,14 @@ describe('NotificationService', () => {
       ]);
       prisma.circlePost.findMany.mockImplementation(async () => {
         seenInTransaction.push(prisma.inTransaction);
-        return [{ id: 'post-1', content: 'Board game night', images: [] }];
+        return [
+          {
+            id: 'post-1',
+            content: 'Board game night',
+            images: [],
+            circle: { name: '桌游圈' },
+          },
+        ];
       });
 
       const result = await service.createCirclePostAutoEndedNotification({
@@ -1716,6 +1723,7 @@ describe('NotificationService', () => {
             id: 'post-1',
             excerpt: 'Board game night',
             firstImage: null,
+            circleName: '桌游圈',
           },
         }),
       );

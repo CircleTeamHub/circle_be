@@ -142,7 +142,7 @@ export class TempChatService {
     hostUserId: string,
     dto: CreateTempChatDto,
   ): Promise<CreateTempChatResult> {
-    const title = (dto.title?.trim() || '临时聊天').slice(0, 30);
+    const title = (dto.title?.trim() || '坐席聊天').slice(0, 30);
     const ttlMinutes =
       dto.ttlMinutes ??
       this.config.get<number>('TEMP_CHAT_DEFAULT_TTL_MINUTES', 4320);
@@ -168,7 +168,7 @@ export class TempChatService {
         });
         if (createdToday >= DAILY_CREATE_LIMIT) {
           throw new BadRequestException({
-            message: `每天最多创建 ${DAILY_CREATE_LIMIT} 个临时聊天，今天的次数已用完`,
+            message: `每天最多创建 ${DAILY_CREATE_LIMIT} 个坐席聊天，今天的次数已用完`,
             errorCode: TempChatErrorCode.DailyCreateLimit,
           });
         }
@@ -177,7 +177,7 @@ export class TempChatService {
         });
         if (active >= MAX_ACTIVE_ROOMS_PER_HOST) {
           throw new BadRequestException(
-            `活跃临时聊天数量已达上限（${MAX_ACTIVE_ROOMS_PER_HOST}），请先结束不再使用的房间`,
+            `活跃坐席聊天数量已达上限（${MAX_ACTIVE_ROOMS_PER_HOST}），请先结束不再使用的房间`,
           );
         }
         const row = await tx.tempChat.create({
@@ -235,7 +235,7 @@ export class TempChatService {
       room.expiresAt.getTime() <= Date.now()
     ) {
       throw new GoneException({
-        message: '临时聊天已结束',
+        message: '坐席聊天已结束',
         errorCode: TempChatErrorCode.Ended,
       });
     }
@@ -356,7 +356,7 @@ export class TempChatService {
           room.expiresAt.getTime() <= Date.now()
         ) {
           throw new GoneException({
-            message: '临时聊天已结束',
+            message: '坐席聊天已结束',
             errorCode: TempChatErrorCode.Ended,
           });
         }
@@ -367,7 +367,7 @@ export class TempChatService {
         if (!conversation) {
           // 旧 OpenIM 时代遗留房间没有会话行:按已结束处理,不再补建。
           throw new GoneException({
-            message: '临时聊天已结束',
+            message: '坐席聊天已结束',
             errorCode: TempChatErrorCode.Ended,
           });
         }

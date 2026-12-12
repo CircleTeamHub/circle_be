@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import {
+  CopyNoteChatMediaDto,
   CreateNoteDto,
   CreateNoteExportDto,
   CreateNoteGroupDto,
@@ -684,5 +685,30 @@ describe('NoteRankingQueryDto', () => {
 
   it.each(['0', '101', '2.5', 'ten'])('rejects limit=%s', (limit) => {
     expect(parse({ limit }).errors).toEqual(['limit']);
+  });
+});
+
+describe('CopyNoteChatMediaDto', () => {
+  const errors = (body: unknown) =>
+    validateSync(plainToInstance(CopyNoteChatMediaDto, body), {
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    });
+
+  it('accepts a request without media types (copy everything)', () => {
+    expect(errors({ sections: ['media'] })).toHaveLength(0);
+  });
+
+  it('accepts a videos-only filter', () => {
+    expect(errors({ sections: ['media'], mediaTypes: ['VIDEO'] })).toHaveLength(
+      0,
+    );
+  });
+
+  it('rejects unknown or empty media type filters', () => {
+    expect(
+      errors({ sections: ['media'], mediaTypes: ['AUDIO'] }),
+    ).not.toHaveLength(0);
+    expect(errors({ sections: ['media'], mediaTypes: [] })).not.toHaveLength(0);
   });
 });

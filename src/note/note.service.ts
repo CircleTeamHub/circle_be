@@ -3,6 +3,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GatewayTimeoutException,
   Injectable,
   Logger,
   NotFoundException,
@@ -398,6 +399,8 @@ type NoteSummaryFacts = {
   contactItems: Array<Record<string, unknown>> | null;
   groupItems: Array<Record<string, unknown>> | null;
   hasLocation: boolean;
+  /** 位置名称 + 地址；可见性见 buildSummaryDto。 */
+  locationLabel: string | null;
   /** thumbUrl 是未签名的小图地址，已确认与封面同属主；没有小图时为 null。 */
   cover: {
     id: string;
@@ -482,6 +485,7 @@ const MAX_NOTE_MEDIA_ITEMS = 50;
 const MAX_EXPORT_MEDIA_ITEMS = 50;
 const MAX_EXPORT_SINGLE_MEDIA_BYTES = 8 * 1024 * 1024;
 const MAX_EXPORT_TOTAL_MEDIA_BYTES = 16 * 1024 * 1024;
+const NOTE_LONG_IMAGE_READ_TIMEOUT_MS = 15_000;
 const MAX_PDF_EMBEDDED_IMAGES = 4;
 
 /** NoteShareLink 上参与「快照筛选」的列，buildShareLinkNoteFilter 的入参。 */
@@ -650,6 +654,17 @@ function isSendableNoteLocation(
     !location.title?.trim() &&
     !location.address?.trim()
   );
+}
+
+/** 位置的名称 + 地址拼成一段,供「我的笔记」本地搜索按地址搜;没有就是 null。 */
+function noteLocationLabel(location: unknown): string | null {
+  if (typeof location !== 'object' || location === null) return null;
+  const { title, address } = location as { title?: unknown; address?: unknown };
+  const label = [title, address]
+    .map((part) => (typeof part === 'string' ? part.trim() : ''))
+    .filter(Boolean)
+    .join(' ');
+  return label || null;
 }
 
 @Injectable()
@@ -1568,14 +1583,30 @@ export class NoteService implements NoteCardProjector {
         }
       }
     }
-    if (!this.uploadService)
+    const { uploadService } = this;
+    if (!uploadService)
       throw new ServiceUnavailableException('File export is not configured');
-    return renderNoteLongImage(note.title, parts, (key) =>
-      this.uploadService!.downloadObjectBuffer(
-        key,
-        MAX_EXPORT_SINGLE_MEDIA_BYTES,
-      ),
-    );
+    const abortSignal = AbortSignal.timeout(NOTE_LONG_IMAGE_READ_TIMEOUT_MS);
+    return renderNoteLongImage(note.title, parts, async (key) => {
+      try {
+        return await uploadService.downloadObjectBuffer(
+          key,
+          MAX_EXPORT_SINGLE_MEDIA_BYTES,
+          abortSignal,
+        );
+      } catch (error) {
+        if (
+          abortSignal.aborted &&
+          error instanceof Error &&
+          error.name === 'AbortError'
+        ) {
+          throw new GatewayTimeoutException(
+            'Timed out reading note media. Please try again.',
+          );
+        }
+        throw error;
+      }
+    });
   }
 
   private resolvePdfFontPath() {
@@ -3029,6 +3060,7 @@ export class NoteService implements NoteCardProjector {
       contactItems: sections.contacts?.items ?? null,
       groupItems: sections.groups?.items ?? null,
       hasLocation: availability.hasLocation,
+      locationLabel: noteLocationLabel(sections.location),
       cover: coverMedia
         ? {
             id: coverMedia.id,
@@ -3049,6 +3081,7 @@ export class NoteService implements NoteCardProjector {
     viewerID: string,
     ratings: NoteRatingCounters,
     presignedUrls?: Map<string, string>,
+    revealLocation = false,
   ): NoteSummaryDto {
     // 置顶与分组是主人整理自己笔记本的私人标记，与 remark / collectedFrom 一样
     // 不随笔记内容外发：非主人（含分享链接的访客 viewer）恒为 pinned=false、
@@ -3111,6 +3144,9 @@ export class NoteService implements NoteCardProjector {
       contactCount: contactItems.length,
       groupCardCount: groupItems.length,
       hasLocation: facts.hasLocation,
+      // 位置文字给主人做本地搜索;他人看位置走详情,摘要里默认不外发。
+      // 群笔记列表例外(revealLocation):成员要按地址搜、按城市分组。
+      locationLabel: isOwner || revealLocation ? facts.locationLabel : null,
       cardPreview: {
         contacts: this.toCardPeers(contactItems),
         groups: this.toCardPeers(groupItems, true),
@@ -3390,6 +3426,7 @@ export class NoteService implements NoteCardProjector {
   private async mapSummaryListResolved(
     notes: Array<NoteSummaryBase & { sections?: unknown }>,
     viewerID: string,
+    options: { revealLocation?: boolean } = {},
   ): Promise<NoteSummaryDto[]> {
     if (notes.length === 0) return [];
     const projections = await this.loadSummaryProjections(
@@ -3462,6 +3499,7 @@ export class NoteService implements NoteCardProjector {
           ? groups.items.filter((item: unknown) => this.isRecord(item))
           : null,
         hasLocation: row.hasLocation,
+        locationLabel: row.locationLabel,
         cover:
           row.coverId && row.coverType && row.coverUrl !== null
             ? {
@@ -3481,6 +3519,7 @@ export class NoteService implements NoteCardProjector {
         viewerID,
         ratingsOf(note),
         presigned,
+        options.revealLocation,
       );
     });
   }
@@ -3810,7 +3849,10 @@ export class NoteService implements NoteCardProjector {
       orderBy: [{ updatedAt: 'desc' }],
       take: GROUP_BOUND_NOTES_MAX,
     });
-    return this.mapSummaryListResolved(notes, viewerID);
+    // 成员点进详情本来就看得到位置;列表带上位置文字,群笔记页才能按地址搜、按城市分组。
+    return this.mapSummaryListResolved(notes, viewerID, {
+      revealLocation: true,
+    });
   }
 
   /**
@@ -4340,6 +4382,7 @@ export class NoteService implements NoteCardProjector {
     viewerID: string,
     noteId: string,
     sections: NoteChatMediaSection[],
+    mediaTypes?: ReadonlyArray<'IMAGE' | 'VIDEO'>,
   ): Promise<NoteChatMediaImportDto> {
     const uploadService = this.uploadService;
     if (!uploadService) {
@@ -4384,6 +4427,9 @@ export class NoteService implements NoteCardProjector {
         if (typeof objectKey !== 'string') continue;
         const row = rowByKey.get(objectKey);
         if (!row || seen.has(objectKey)) continue;
+        if (mediaTypes && !mediaTypes.includes(row.type as 'IMAGE' | 'VIDEO')) {
+          continue;
+        }
         seen.add(objectKey);
         targets.push({ row, section });
       }

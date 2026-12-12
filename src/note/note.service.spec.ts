@@ -177,6 +177,12 @@ describe('NoteService', () => {
           !String(sections.location.title ?? '').trim() &&
           !String(sections.location.address ?? '').trim()
         ),
+      locationLabel: isPlainObject(sections.location)
+        ? [sections.location.title, sections.location.address]
+            .map((part) => (typeof part === 'string' ? part.trim() : ''))
+            .filter(Boolean)
+            .join(' ') || null
+        : null,
       coverId: cover?.id ?? null,
       coverType: cover?.type ?? null,
       coverUrl: cover?.url ?? null,
@@ -1497,6 +1503,53 @@ describe('NoteService', () => {
       expect(result.contactCount).toBe(0);
       expect(result.groupCardCount).toBe(0);
     });
+
+    // 11.16 测试清单:「我的笔记」要能按地址搜 —— 摘要带位置文字,只给主人。
+    const withLocation = (ownerID: string) => {
+      const note = noteWithCards(ownerID);
+      return {
+        ...note,
+        sections: {
+          ...note.sections,
+          location: {
+            latitude: 31.2,
+            longitude: 121.4,
+            title: ' 静安店 ',
+            address: '上海市静安区南京西路 1 号',
+          },
+        },
+      };
+    };
+
+    it('gives the owner the location title and address for searching', async () => {
+      prisma.note.findMany.mockResolvedValueOnce([withLocation('user-1')]);
+
+      const [item] = (await service.listNotes('user-1', {})).items;
+
+      expect(item.locationLabel).toBe('静安店 上海市静安区南京西路 1 号');
+    });
+
+    it('never exposes the location label to a non-owner viewer', async () => {
+      prisma.note.findFirst.mockResolvedValueOnce(withLocation('user-1'));
+
+      const result = await service.getNote('user-2', 'note-cards');
+
+      expect(result.locationLabel).toBeNull();
+    });
+
+    // 群笔记页要能按地址搜、按城市分组:群成员本来就能点进详情看到位置,
+    // 群笔记列表把位置文字一起给成员,不多暴露什么。
+    it('gives group members the location label of the notes bound to their group', async () => {
+      prisma.chatMember.findUnique.mockResolvedValueOnce({ leftAt: null });
+      prisma.note.findMany.mockResolvedValueOnce([withLocation('user-1')]);
+
+      const [item] = await service.listGroupBoundNotes('user-2', 'conv-1');
+
+      expect(item.locationLabel).toBe('静安店 上海市静安区南京西路 1 号');
+      // 其余主人私有字段照旧不给。
+      expect(item.remark).toBeNull();
+      expect(item.sourceConversationID).toBeNull();
+    });
   });
 
   it('lists only the owner notes with summary fields', async () => {
@@ -2384,8 +2437,15 @@ describe('NoteService', () => {
       },
       { type: 'text', text: '公园\n一号路' },
     ]);
+    await jest.mocked(renderNoteLongImage).mock.calls[0][2](media[0].objectKey);
+    expect(uploadService.downloadObjectBuffer).toHaveBeenCalledWith(
+      media[0].objectKey,
+      8 * 1024 * 1024,
+      expect.any(AbortSignal),
+    );
     expect(uploadService.downloadObjectBuffer).not.toHaveBeenCalledWith(
       video.objectKey,
+      expect.anything(),
       expect.anything(),
     );
     expect(uploadService.uploadBuffer.mock.calls[0][0]).toMatchObject({
@@ -2694,6 +2754,7 @@ describe('NoteService', () => {
     expect(uploadService.downloadObjectBuffer).toHaveBeenCalledWith(
       'notes/user-1/1.png',
       8 * 1024 * 1024,
+      expect.any(AbortSignal),
     );
     expect(
       uploadService.uploadBuffer.mock.calls[0][0].body
@@ -2701,6 +2762,65 @@ describe('NoteService', () => {
         .toString('hex'),
     ).toBe('89504e470d0a1a0a');
   });
+
+  it.each([
+    { name: 'the read deadline', expired: true, errorName: 'AbortError' },
+    { name: 'an unrelated abort', expired: false, errorName: 'AbortError' },
+    { name: 'a storage failure', expired: true, errorName: 'Error' },
+  ])(
+    'handles $name during a PNG media read',
+    async ({ expired, errorName }) => {
+      prisma.note.findFirst.mockResolvedValueOnce({
+        id: 'note-png-timeout',
+        ownerID: 'user-1',
+        title: 'PNG export',
+        status: 'ACTIVE',
+        available: true,
+        groupMemberships: [],
+        media: [
+          {
+            id: 'img-1',
+            type: 'IMAGE',
+            objectKey: 'notes/user-1/1.png',
+            url: 'https://cdn.example.com/circle/notes/user-1/1.png',
+            mimeType: 'image/png',
+            size: 10,
+            sortOrder: 0,
+          },
+        ],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      const controller = new AbortController();
+      const deadline = jest
+        .spyOn(AbortSignal, 'timeout')
+        .mockReturnValueOnce(controller.signal);
+      const storageError = Object.assign(new Error('storage read failed'), {
+        name: errorName,
+      });
+      uploadService.downloadObjectBuffer.mockImplementationOnce(async () => {
+        if (expired)
+          controller.abort(new DOMException('Timed out', 'TimeoutError'));
+        throw storageError;
+      });
+
+      try {
+        const result = service.createNoteExport('user-1', 'note-png-timeout', {
+          format: 'IMAGE',
+          scope: 'ALL',
+        } as never);
+
+        if (expired && errorName === 'AbortError') {
+          await expect(result).rejects.toMatchObject({ status: 504 });
+        } else {
+          await expect(result).rejects.toBe(storageError);
+        }
+        expect(uploadService.uploadBuffer).not.toHaveBeenCalled();
+      } finally {
+        deadline.mockRestore();
+      }
+    },
+  );
 
   it('includes showcase-only media in PDF and long-image exports', async () => {
     const noteRow = {
@@ -6237,7 +6357,7 @@ describe('NoteService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  describe('per-type media limits (9 photos / 5 videos / 5 verification videos)', () => {
+  describe('per-type media limits (20 photos / 5 videos / 5 verification videos)', () => {
     const photo = (index: number) => ({
       type: 'IMAGE' as const,
       objectKey: `notes/user-1/p${index}.jpg`,
@@ -6252,11 +6372,11 @@ describe('NoteService', () => {
     });
     const range = (count: number) => Array.from({ length: count }, (_, i) => i);
 
-    it('createNote rejects a tenth photo before writing anything', async () => {
+    it('createNote rejects a 21st photo before writing anything', async () => {
       const rejection = await service
         .createNote('user-1', {
-          title: '十张照片',
-          media: range(10).map(photo),
+          title: '二十一张照片',
+          media: range(21).map(photo),
         } as any)
         .catch((error: unknown) => error);
 
@@ -7084,6 +7204,42 @@ describe('NoteService', () => {
         },
       ]);
       expect(result.failedCount).toBe(0);
+    });
+
+    it('copies only the requested media types', async () => {
+      // 聊天里笔记卡片的「视频」按钮:同一分区的图片不复制,否则复制出来没人发就成孤儿。
+      prisma.note.findFirst.mockResolvedValueOnce(
+        noteRow({
+          imageCount: 1,
+          videoCount: 1,
+          mediaCount: 2,
+          media: [
+            mediaRow(),
+            mediaRow({
+              id: 'media-2',
+              type: 'VIDEO',
+              objectKey: 'notes/owner-1/b.mp4',
+              url: 'https://cdn.example.com/circle/notes/owner-1/b.mp4',
+              mimeType: 'video/mp4',
+              durationMs: 3000,
+              sortOrder: 1,
+            }),
+          ],
+        }),
+      );
+
+      const result = await service.copyNoteMediaForChat(
+        'owner-1',
+        'note-1',
+        ['media'],
+        ['VIDEO'],
+      );
+
+      expect(uploadService.copyObjectToKey).toHaveBeenCalledTimes(1);
+      expect(uploadService.copyObjectToKey.mock.calls[0][0]).toBe(
+        'notes/owner-1/b.mp4',
+      );
+      expect(result.items.map((item) => item.type)).toEqual(['VIDEO']);
     });
 
     it('persists a cleanup reservation before copying each note import object', async () => {
