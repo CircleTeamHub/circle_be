@@ -267,6 +267,8 @@ export type NotificationRealtimeDto = {
     id: string;
     excerpt: string;
     firstImage: string | null;
+    /** 帖子所属的主圈子名:报名/自动结束/协作认可这几类通知要说清是哪个圈子的帖子。 */
+    circleName?: string | null;
   } | null;
   fromInvitation: { id: string; status: string } | null;
   fromGroupAdmission?: { id: string; status: string } | null;
@@ -345,7 +347,12 @@ export type NotificationRealtimeRelations = {
   fromTrace: { id: string; content: string; images: string[] } | null;
   fromReply: { id: string; content: string } | null;
   fromCircle: { id: string; name: string } | null;
-  fromCirclePost: { id: string; content: string; images: string[] } | null;
+  fromCirclePost: {
+    id: string;
+    content: string;
+    images: string[];
+    circle?: { name: string } | null;
+  } | null;
   fromInvitation: { id: string; status: string } | null;
   fromGroupAdmission: { id: string; status: string } | null;
 };
@@ -413,6 +420,7 @@ export function mapNotificationRealtimeDto(
             NOTIFICATION_EXCERPT_LENGTH,
           ),
           firstImage: n.fromCirclePost.images[0] ?? null,
+          circleName: n.fromCirclePost.circle?.name ?? null,
         }
       : null,
     fromInvitation: n.fromInvitation

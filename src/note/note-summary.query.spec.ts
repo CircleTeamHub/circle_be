@@ -22,6 +22,9 @@ describe('noteSummaryProjectionQuery', () => {
     expect(query.values).toEqual([
       NOTE_SUMMARY_CONTENT_HEAD,
       JS_WHITESPACE_CHARS,
+      // locationLabel 的地点名、地址各自按同一组空白字符裁剪。
+      JS_WHITESPACE_CHARS,
+      JS_WHITESPACE_CHARS,
       ['n1', 'n2'],
     ]);
     expect(query.sql).toContain('WHERE n."id" = ANY(');

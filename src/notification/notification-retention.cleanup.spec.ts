@@ -65,6 +65,19 @@ describe('NotificationRetentionCleanup', () => {
     expect(call.slice(1)).toContain(1_000);
   });
 
+  it('never deletes an unread notification, however old it is', async () => {
+    const { cleanup, executeRaw } = buildHarness({
+      NOTIFICATION_RETENTION_DAYS: 90,
+      FRIEND_ACTIVITY_RETENTION_DAYS: 0,
+    });
+
+    await cleanup.sweep(new Date('2026-07-22T12:00:00.000Z'));
+
+    const sql = sqlText(executeRaw.mock.calls[0]);
+    expect(sql).toContain('FROM "Notification"');
+    expect(sql).toMatch(/\("read" = true OR "deleted" = true\)/);
+  });
+
   it('stops a table sweep when its time budget is exhausted', async () => {
     const executeRaw = jest
       .fn<Promise<number>, unknown[]>()

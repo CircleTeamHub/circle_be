@@ -241,6 +241,7 @@ const EXPECTED_DTOS = [
       id: 'post-1',
       excerpt: 'x'.repeat(60),
       firstImage: 'post-img',
+      circleName: null,
     },
   },
   {
