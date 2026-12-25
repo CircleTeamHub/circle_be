@@ -13,6 +13,7 @@ import { MembershipPolicyService } from 'src/membership/membership-policy.servic
 import { MembershipProgramService } from 'src/membership/membership-program.service';
 import { PlazaErrorCode } from 'src/common/app-error-codes';
 import { CirclePlazaService } from './circle-plaza.service';
+import { CIRCLE_POST_NEVER_EXPIRES_AT } from './circle-plaza-update.query';
 import { AvatarFrameService } from 'src/avatar-frame/avatar-frame.service';
 import { NoteService } from 'src/note/note.service';
 import { plainToInstance } from 'class-transformer';
@@ -1858,6 +1859,51 @@ describe('CirclePlazaService', () => {
     jest.useRealTimers();
   });
 
+  it('stores the never-expires marker when the author opts out of auto-ending', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      vipLevel: 1,
+      vipExpiresAt: null,
+    });
+    prisma.circleMember.findMany.mockResolvedValue([
+      {
+        circleID: 'circle-1',
+        id: 'member-1',
+        status: 'ACTIVE',
+        role: 'MEMBER',
+        circle: { id: 'circle-1', deleted: false, memberCanPost: true },
+      },
+    ]);
+    prisma.circlePost.create.mockResolvedValue({
+      id: 'post-1',
+      content: 'hi',
+      images: [],
+      tags: [],
+      author: { id: 'user-1', nickname: 'Host', accountId: '1001' },
+      circle: { id: 'circle-1', name: 'Board games' },
+      createdAt: new Date('2026-06-29T12:00:00Z'),
+      expiresAt: CIRCLE_POST_NEVER_EXPIRES_AT,
+    });
+    prisma.circle.update.mockResolvedValue({});
+
+    const created = await service.createPost('user-1', {
+      circleId: 'circle-1',
+      content: 'hi',
+      neverExpires: true,
+    });
+
+    expect(prisma.circlePost.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          expiresAt: CIRCLE_POST_NEVER_EXPIRES_AT,
+        }),
+      }),
+    );
+    // 已装机的 App 按字符串日期解析，不能收到 null。
+    expect(Date.parse(created.expiresAt)).toBeGreaterThan(
+      new Date('9000-01-01').getTime(),
+    );
+  });
+
   it('accepts a 6h expiry and rejects values below 6h', async () => {
     const accepted = await validate(
       plainToInstance(CreatePlazaPostDto, { content: 'hi', expiresInHours: 6 }),
@@ -2261,6 +2307,39 @@ describe('CirclePlazaService', () => {
       expect(result.hasMore).toBe(false);
     });
 
+    // 永不到期的动态不会变成 ENDED：不放开的话，作者永远没法认可合作者。
+    it('opens recognition on an active post that never expires, until the slots are used', async () => {
+      prisma.circlePostSignup.findMany.mockResolvedValue([]);
+      iconService.getDisplayIconsForUsers.mockResolvedValue(new Map());
+      const post = {
+        id: 'post-1',
+        status: 'ACTIVE',
+        expiresAt: CIRCLE_POST_NEVER_EXPIRES_AT,
+        collaborationRecognizedAt: null,
+      };
+
+      prisma.circlePost.findFirst.mockResolvedValueOnce(post);
+      expect(
+        (await service.getMyPostSignups('author-1', 'post-1')).recognitionOpen,
+      ).toBe(true);
+
+      prisma.circlePost.findFirst.mockResolvedValueOnce({
+        ...post,
+        collaborationRecognizedAt: new Date(),
+      });
+      expect(
+        (await service.getMyPostSignups('author-1', 'post-1')).recognitionOpen,
+      ).toBe(false);
+
+      prisma.circlePost.findFirst.mockResolvedValueOnce({
+        ...post,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      expect(
+        (await service.getMyPostSignups('author-1', 'post-1')).recognitionOpen,
+      ).toBe(false);
+    });
+
     it('opens recognition selection for ended unrecognized posts and marks already recognized signers', async () => {
       prisma.circlePost.findFirst.mockResolvedValue({
         id: 'post-1',
@@ -2383,6 +2462,8 @@ describe('CirclePlazaService', () => {
           id: true,
           authorID: true,
           circleID: true,
+          status: true,
+          expiresAt: true,
           collaborationRecognizedAt: true,
           circleLinks: { select: { circleID: true } },
         },
@@ -2637,6 +2718,70 @@ describe('CirclePlazaService', () => {
           },
           select: { userID: true },
         });
+        expect(prisma.circlePost.update).toHaveBeenCalledWith({
+          where: { id: 'post-1' },
+          data: { collaborationRecognizedAt: expect.any(Date) },
+        });
+      });
+
+      it('keeps a never-expiring post open when nobody is left, since more people can still sign up', async () => {
+        eligible(['user-3'], []);
+        prisma.circlePost.findFirst.mockResolvedValue({
+          id: 'post-1',
+          authorID: 'author-1',
+          circleID: 'circle-1',
+          status: 'ACTIVE',
+          expiresAt: CIRCLE_POST_NEVER_EXPIRES_AT,
+          collaborationRecognizedAt: null,
+        });
+        prisma.collaborationRecognition.findMany.mockResolvedValue([]);
+
+        await service.recognizePostCollaborators('author-1', 'post-1', [
+          'user-3',
+        ]);
+        expect(prisma.circlePost.update).not.toHaveBeenCalled();
+      });
+
+      // 管理端下架后恢复的动态是 ENDED，不会再有新报名，按普通动态收口。
+      it('closes a restored never-expiring post when nobody is left', async () => {
+        eligible(['user-3'], []);
+        prisma.circlePost.findFirst.mockResolvedValue({
+          id: 'post-1',
+          authorID: 'author-1',
+          circleID: 'circle-1',
+          status: 'ENDED',
+          expiresAt: CIRCLE_POST_NEVER_EXPIRES_AT,
+          collaborationRecognizedAt: null,
+        });
+        prisma.collaborationRecognition.findMany.mockResolvedValue([]);
+
+        await service.recognizePostCollaborators('author-1', 'post-1', [
+          'user-3',
+        ]);
+        expect(prisma.circlePost.update).toHaveBeenCalledWith({
+          where: { id: 'post-1' },
+          data: { collaborationRecognizedAt: expect.any(Date) },
+        });
+      });
+
+      it('closes a never-expiring post once the third like lands', async () => {
+        eligible(['user-4']);
+        prisma.circlePost.findFirst.mockResolvedValue({
+          id: 'post-1',
+          authorID: 'author-1',
+          circleID: 'circle-1',
+          status: 'ACTIVE',
+          expiresAt: CIRCLE_POST_NEVER_EXPIRES_AT,
+          collaborationRecognizedAt: null,
+        });
+        prisma.collaborationRecognition.findMany.mockResolvedValue([
+          { recipientID: 'user-2', revokedAt: null },
+          { recipientID: 'user-3', revokedAt: null },
+        ]);
+
+        await service.recognizePostCollaborators('author-1', 'post-1', [
+          'user-4',
+        ]);
         expect(prisma.circlePost.update).toHaveBeenCalledWith({
           where: { id: 'post-1' },
           data: { collaborationRecognizedAt: expect.any(Date) },

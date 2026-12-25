@@ -38,6 +38,20 @@ describe('CreatePlazaPostDto', () => {
       expect(error).toHaveProperty('constraints.max');
     },
   );
+
+  it.each([
+    [true, 0],
+    ['yes', 1],
+  ])('validates neverExpires=%p as a boolean', (neverExpires, errorCount) => {
+    const dto = plainToInstance(CreatePlazaPostDto, {
+      content: 'hello plaza',
+      neverExpires,
+    });
+
+    expect(
+      validateSync(dto, { whitelist: true, forbidNonWhitelisted: true }),
+    ).toHaveLength(errorCount);
+  });
 });
 
 describe('PlazaFeedQueryDto', () => {

@@ -140,6 +140,15 @@ export class CreatePlazaPostDto {
   expiresInHours?: number;
 
   @ApiPropertyOptional({
+    description:
+      'Keep the post until its author deletes it. Takes precedence over expiresInHours.',
+    default: false,
+  })
+  @IsBoolean()
+  @IsOptional()
+  neverExpires?: boolean;
+
+  @ApiPropertyOptional({
     description: 'Min VIP level to interact, null = no restriction',
     minimum: 0,
     maximum: 4,
