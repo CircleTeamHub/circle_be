@@ -61,7 +61,9 @@ import type { PlazaPostNoteCardDto } from 'src/note/dto/note.dto';
 import {
   activeUnexpiredPostWhere,
   CIRCLE_POST_AUTO_END_MS,
+  CIRCLE_POST_NEVER_EXPIRES_AT,
   memberCircleScope,
+  runsUntilDeleted,
   loadCirclePlazaUpdate,
 } from './circle-plaza-update.query';
 
@@ -321,7 +323,9 @@ export class CirclePlazaService {
 
     const expiresInHours =
       dto.expiresInHours ?? DEFAULT_CIRCLE_POST_EXPIRY_HOURS;
-    const expiresAt = new Date(Date.now() + expiresInHours * 60 * 60 * 1000);
+    const expiresAt = dto.neverExpires
+      ? CIRCLE_POST_NEVER_EXPIRES_AT
+      : new Date(Date.now() + expiresInHours * 60 * 60 * 1000);
 
     // 城市多选：优先用 dto.cities（去空白/去重），回落到旧的单个 dto.city。
     // 主城市 city = cities[0]，兼容旧字段/旧客户端。
@@ -1424,6 +1428,7 @@ export class CirclePlazaService {
       select: {
         id: true,
         status: true,
+        expiresAt: true,
         collaborationRecognizedAt: true,
       },
     });
@@ -1470,8 +1475,10 @@ export class CirclePlazaService {
     const displayIconsByUser = await this.getDisplayIconsByAuthorIds(signerIds);
     return {
       hasMore,
+      // 不自动删除的动态没有「结束」这一刻，进行中就可以认可。
       recognitionOpen:
-        post.status === 'ENDED' && post.collaborationRecognizedAt === null,
+        (post.status === 'ENDED' || runsUntilDeleted(post)) &&
+        post.collaborationRecognizedAt === null,
       items: signups.map((s) => ({
         userId: s.user.id,
         nickname: s.user.nickname,
@@ -1548,6 +1555,8 @@ export class CirclePlazaService {
           id: true,
           authorID: true,
           circleID: true,
+          status: true,
+          expiresAt: true,
           collaborationRecognizedAt: true,
           circleLinks: { select: { circleID: true } },
         },
@@ -1663,17 +1672,19 @@ export class CirclePlazaService {
       // 名额用完才收口：点满 3 人，或者再没有能点的人（报名者都点过了，或剩下的已退圈 /
       // 与作者有拉黑关系，点了也会被拒）。收口后这条已结束的动态离开「报名管理」、红点不再
       // 算它、recognitionOpen 变 false；没用完之前作者还能回来接着点。
+      // 不自动删除的动态之后还会有人报名，「暂时没人可点」不算用完，只看 3 人上限。
       if (
         recognizedTotal >= MAX_COLLABORATION_RECOGNITIONS_PER_POST ||
-        !(await this.hasRecognizableSignerLeft(tx, {
-          postId,
-          authorId,
-          postCircleIds,
-          excludedIds: [
-            ...existing.map((row) => row.recipientID),
-            ...uniqueRecipientIds,
-          ],
-        }))
+        (!runsUntilDeleted(post) &&
+          !(await this.hasRecognizableSignerLeft(tx, {
+            postId,
+            authorId,
+            postCircleIds,
+            excludedIds: [
+              ...existing.map((row) => row.recipientID),
+              ...uniqueRecipientIds,
+            ],
+          })))
       ) {
         await tx.circlePost.update({
           where: { id: postId },

@@ -1528,6 +1528,7 @@ Authorization: Bearer <accessToken>
 | `noteId` | 否 | UUID，关联笔记：只能是自己上架（`ACTIVE`）且可见的笔记；下架、已删除、别人的笔记都返回 400 `PLAZA_NOTE_INVALID` |
 | `isHorn` | 否 | 布尔，默认 `false` |
 | `expiresInHours` | 否 | 6–168，默认 6 |
+| `neverExpires` | 否 | 布尔，默认 `false`；为 `true` 时不自动结束，由作者自己删除，忽略 `expiresInHours`。返回的 `expiresAt` 是 `9999-12-31T00:00:00.000Z` |
 | `vipRestriction` / `signupVipRestriction` | 否 | 0–4，互动 / 报名的会员门槛 |
 | `creditRestriction` / `signupCreditRestriction` | 否 | 0–100 |
 | `fancyRestriction` / `signupFancyRestriction` | 否 | 布尔，默认 `false` |
