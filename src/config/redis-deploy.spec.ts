@@ -295,13 +295,13 @@ exec "$REAL_CAT" "$@"
     );
     expect(caddyDockerfile).toContain('caddy-ratelimit');
     expect(caddyDockerfile).toContain(
-      '--replace golang.org/x/net=golang.org/x/net@v0.62.0',
+      '--replace golang.org/x/net=golang.org/x/net@v0.64.0',
     );
     expect(caddyDockerfile).toContain(
-      '--replace golang.org/x/text=golang.org/x/text@v0.43.0',
+      '--replace golang.org/x/text=golang.org/x/text@v0.44.0',
     );
     expect(caddyDockerfile).toContain(
-      '--replace golang.org/x/crypto=golang.org/x/crypto@v0.58.0',
+      '--replace golang.org/x/crypto=golang.org/x/crypto@v0.60.0',
     );
     expect(caddyDockerfile).toContain(
       '--replace google.golang.org/grpc=google.golang.org/grpc@v1.83.2',
