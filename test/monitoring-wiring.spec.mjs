@@ -28,6 +28,15 @@ test('postgres-exporter exports the wraparound ages the PostgresXidWraparound* a
   assert.match(composeService(MONITORING_COMPOSE, 'postgres-exporter'), /- --collector\.database_wraparound\b/);
 });
 
+test('cadvisor does not walk container filesystems, whose inode cache trips ContainerMemoryNearLimit', () => {
+  const flag = composeService(readText('monitoring/docker-compose.yml'), 'cadvisor').match(/--disable_metrics=([\w,]+)/);
+  assert.ok(flag, 'cadvisor has no --disable_metrics');
+  const disabled = flag[1].split(',');
+  assert.ok(disabled.includes('disk'));
+  // 告警和大盘在读的几类不能一起关掉。
+  for (const used of ['cpu', 'memory', 'network']) assert.ok(!disabled.includes(used), `${used} must stay enabled`);
+});
+
 test('every Grafana dashboard marks releases from circle_build_info', () => {
   for (const file of ['circle-be.json', 'circle-be-operations.json', 'circle-be-jobs.json', 'circle-be-deliveries.json']) {
     const dashboard = JSON.parse(readText(`monitoring/grafana/dashboards/${file}`));

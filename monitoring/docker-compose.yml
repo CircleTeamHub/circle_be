@@ -69,6 +69,14 @@ services:
     logging: *default-logging
     mem_limit: 256m
     privileged: true
+    command:
+      # Setting this flag replaces cAdvisor's default list, so everything after
+      # `disk` restates those defaults. `disk` stops the periodic walk of every
+      # container's filesystem: nothing here reads container_fs_usage_bytes, and
+      # the walk fills this container's memory limit with dentry/inode cache.
+      # That cache is reclaimable, but working_set counts it, so
+      # ContainerMemoryNearLimit fired with only ~45MB really in use.
+      - '--disable_metrics=disk,advtcp,cpu_topology,cpuset,hugetlb,memory_numa,process,referenced_memory,resctrl,sched,tcp,udp'
     volumes:
       - '/:/rootfs:ro'
       - '/var/run:/var/run:ro'
