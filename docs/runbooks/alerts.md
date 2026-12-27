@@ -710,8 +710,10 @@
 **先看**：
 - `docker stats --no-stream` 看各容器实际占用；后端看 RED「Backend process memory (bytes)」的趋势。
 - 是否已经在被 OOM 杀：看 `ContainerRestartLoop`。
+- 是真占用还是缓存：对比 `container_memory_rss` 和 `container_memory_working_set_bytes`。差很多时，看该容器 cgroup 的 `memory.stat` 里的 `slab_reclaimable`（dentry/inode 缓存，内核会自行回收，但 working set 会把它算进去）。
 
 **常见原因与处置**：
+- 频繁遍历文件系统的容器：多半是上面说的可回收 slab，先想办法减少遍历，而不是调高上限（cAdvisor 已用 `--disable_metrics=disk` 关掉磁盘用量扫描）。
 - 后端（`mem_limit: 1g`）内存持续上涨：疑似泄漏，看是从哪次发版开始；GC 压力会连带 `BackendEventLoopLag`。
 - 正常负载增长：在对应 compose 文件里调高 `mem_limit` 并重建该服务（后端走发版），同时确认主机内存余量（`HighMemory`）。
 
