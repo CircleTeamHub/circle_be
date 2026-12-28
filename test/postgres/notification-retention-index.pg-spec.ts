@@ -124,10 +124,15 @@ describePostgres('notification retention index (PostgreSQL)', () => {
       indexdef: string;
       valid: boolean;
     }>(
-      `SELECT i.indexname, i.indexdef, x.indisvalid AS valid
-       FROM pg_indexes i
-       JOIN pg_index x ON x.indexrelid = format('%I.%I', i.schemaname, i.indexname)::regclass
-       WHERE i.schemaname = $1 AND i.tablename = 'Notification'`,
+      // 按 oid 连接,不要把名字拼起来转 ::regclass:规划器可能先对别的 schema 的索引名
+      // 求值再过滤 schema,那个名字在本 schema 里不存在,查询就直接报错。
+      `SELECT ic.relname AS indexname, pg_get_indexdef(x.indexrelid) AS indexdef,
+              x.indisvalid AS valid
+       FROM pg_index x
+       JOIN pg_class ic ON ic.oid = x.indexrelid
+       JOIN pg_class tc ON tc.oid = x.indrelid
+       JOIN pg_namespace n ON n.oid = tc.relnamespace
+       WHERE n.nspname = $1 AND tc.relname = 'Notification'`,
       [s.schema],
     );
     const names = rows.map((row) => row.indexname);
